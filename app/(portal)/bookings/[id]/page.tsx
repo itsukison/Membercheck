@@ -1,12 +1,7 @@
 'use client';
 import React, { useCallback, useEffect, useState } from 'react';
-import { BookingBadge } from '@/components/booking-badge';
-import { Dialog } from '@/components/dialog';
-import { Avatar } from '@/components/studio';
-import { clock, swatch } from '@/lib/calendar';
 import Link from 'next/link';
-import { ArrowLeft, Camera, Check, CreditCard, Globe, Mail, MapPin, MessageCircle, Phone, RotateCcw, Users } from 'lucide-react';
-import './detail.css';
+import { ArrowLeft, MessageCircle, MapPin, Clock, Calendar as CalIcon } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/lib/AuthContext';
 
@@ -34,9 +29,9 @@ type BookingDetail = {
   stripe_refund_id?: string | null;
   plan: { name: string; duration_minutes: number } | null;
   location: { name: string } | null;
-  assigned_member: { id: string; name: string; color: string } | null;
-  booking_addons?: { price_snapshot: number; addon: { name: string } | null }[];
+  assigned_member: { id: string; name: string } | null;
   addon_names?: string[];
+  booking_addons?: { price_snapshot: number; addon: { name: string } | null }[];
 };
 
 async function authedFetch(input: RequestInfo, init?: RequestInit): Promise<Response> {
@@ -50,7 +45,33 @@ async function authedFetch(input: RequestInfo, init?: RequestInit): Promise<Resp
 
 function formatDate(dateStr: string) {
   const d = new Date(dateStr + 'T00:00:00');
-  return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+  return d.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
+}
+
+function statusLabel(s: string) {
+  if (s === 'pending_confirmation') return 'Pending';
+  if (s === 'pending_payment') return 'Awaiting Payment';
+  if (s === 'pending_reschedule_confirmation') return 'Reschedule Pending';
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function paymentStatusLabel(p: string) {
+  switch (p) {
+    case 'paid': return 'Paid';
+    case 'refunded': return 'Refunded';
+    case 'partially_refunded': return 'Partially Refunded';
+    case 'failed': return 'Failed';
+    case 'disputed': return 'Disputed';
+    case 'pending':
+    default: return 'Unpaid';
+  }
+}
+
+function paymentStatusTone(p: string) {
+  if (p === 'paid') return 'bg-green-100 text-green-800 border border-green-300';
+  if (p === 'refunded' || p === 'partially_refunded') return 'bg-blue-100 text-blue-800 border border-blue-300';
+  if (p === 'disputed') return 'bg-red-100 text-red-800 border border-red-300';
+  return 'bg-[#fcfbf9] text-[#777] border border-[#e8e6e1]';
 }
 
 export default function BookingDetail({ params }: { params: Promise<{ id: string }> }) {
@@ -61,7 +82,6 @@ export default function BookingDetail({ params }: { params: Promise<{ id: string
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [cancelOpen, setCancelOpen] = useState(false);
   const [refundOpen, setRefundOpen] = useState(false);
   const [refundAmount, setRefundAmount] = useState('');
   const [refundReason, setRefundReason] = useState('');
@@ -69,6 +89,7 @@ export default function BookingDetail({ params }: { params: Promise<{ id: string
   const [refundBusy, setRefundBusy] = useState(false);
 
   const load = useCallback(async () => {
+    setLoading(true);
     const { data, error } = await supabase
       .from(canViewFinances ? 'bookings' : 'staff_bookings')
       .select(`
@@ -77,7 +98,7 @@ export default function BookingDetail({ params }: { params: Promise<{ id: string
         extra_duration_minutes, group_size, status, payment_confirmed, payment_status,
         plan:plans(name, duration_minutes),
         location:locations(name),
-        assigned_member:members!bookings_assigned_member_id_fkey(id, name, color),
+        assigned_member:members!bookings_assigned_member_id_fkey(id, name),
         ${canViewFinances
           ? 'total_price, refund_amount_cents, stripe_payment_intent_id, stripe_charge_id, stripe_refund_id, booking_addons(price_snapshot, addon:addons(name))'
           : 'addon_names'}
@@ -96,29 +117,24 @@ export default function BookingDetail({ params }: { params: Promise<{ id: string
       setError(null);
     }
     setLoading(false);
-  }, [canViewFinances, resolvedParams.id]);
+  }, [resolvedParams.id, canViewFinances]);
 
   useEffect(() => { load(); }, [load]);
 
   const updateStatus = async (status: string) => {
     if (!b) return;
-    setError(null);
     setSaving(true);
     const { error } = await supabase.from('staff_bookings').update({ status }).eq('id', b.id);
-    if (error) setError(error.message);
-    else { setCancelOpen(false); await load(); }
     setSaving(false);
+    if (error) { setError(error.message); return; }
+    await load();
   };
 
   const submitRefund = async () => {
-    if (!b || !canViewFinances || refundBusy || saving) return;
+    if (!b || !canViewFinances) return;
     const amountCents = refundAmount ? Math.round(parseFloat(refundAmount) * 100) : undefined;
-    if (refundAmount && (!/^\d*\.?\d{0,2}$/.test(refundAmount) || !amountCents || amountCents <= 0)) {
-      setError('Enter a positive amount with up to two decimal places.');
-      return;
-    }
-    if (amountCents && amountCents > Math.round(Number(remaining) * 100)) {
-      setError('Enter an amount within the remaining balance.');
+    if (refundAmount && (!amountCents || amountCents <= 0)) {
+      setError('Refund amount must be a positive number.');
       return;
     }
     setRefundBusy(true);
@@ -137,209 +153,307 @@ export default function BookingDetail({ params }: { params: Promise<{ id: string
       setRefundAmount('');
       setRefundReason('');
       await load();
-    } catch {
-      setError('Could not verify the refund. Check the payment before trying again.');
     } finally {
       setRefundBusy(false);
     }
   };
 
   if (loading) {
-    return <div className="max-w-4xl mx-auto"><p className="text-muted">Loading…</p></div>;
+    return <div className="max-w-4xl mx-auto"><p className="text-[#777]">Loading…</p></div>;
   }
 
-  if (!b) {
+  if (error || !b) {
     return (
       <div className="max-w-4xl mx-auto space-y-4">
-        <Link href="/bookings" className="inline-flex items-center space-x-2 text-muted hover:text-ink">
-          <ArrowLeft size={18} /><span>All bookings</span>
+        <Link href="/bookings" className="inline-flex items-center space-x-2 text-[#777] hover:text-[#111]">
+          <ArrowLeft size={18} /><span>Back to Bookings</span>
         </Link>
-        <p className="notice">{error ?? 'Booking not found.'}</p>
+        <p className="text-[#ff4d94]">{error ?? 'Booking not found.'}</p>
       </div>
     );
   }
 
   const canEdit = member?.role === 'Leader' || member?.id === b.assigned_member?.id;
-  const totalPrice = b.total_price;
   const refundedCents = b.refund_amount_cents ?? 0;
-  const bookingAddons = b.booking_addons ?? [];
-  const addonNames = b.addon_names ?? [];
-  const durationMin = (b.plan?.duration_minutes ?? 0) + b.extra_duration_minutes || b.end_minutes - b.start_minutes;
-  const durationLabel = durationMin < 60 ? `${durationMin}m` :
-    `${Math.floor(durationMin / 60)}h${durationMin % 60 ? ` ${durationMin % 60}m` : ''}`;
+  const addons = b.booking_addons ?? [];
+  const durationMin = (b.plan?.duration_minutes ?? 0) + b.extra_duration_minutes;
+  const durationLabel = `${Math.floor(durationMin / 60)}h${durationMin % 60 ? ` ${durationMin % 60}m` : ''}`;
   const whatsappHref = b.client_phone ? `https://wa.me/${b.client_phone.replace(/[^\d]/g, '')}` : '#';
 
-  const active = b.status !== 'cancelled' && b.status !== 'completed';
-  const rescheduled = b.status === 'pending_reschedule_confirmation';
-  const remaining = ((totalPrice ?? 0) - refundedCents / 100).toFixed(2);
-  const color = swatch(b.assigned_member?.color ?? '');
-  const context = `${b.reference} · ${b.client_name}`;
-  const canRefund = canViewFinances && totalPrice !== undefined && b.payment_status === 'paid' && b.status !== 'cancelled';
-
-  function closeDialog() {
-    setRefundOpen(false);
-    setCancelOpen(false);
-    setError(null);
-  }
-
   return (
-    <div className="booking-detail">
-      <Link href="/bookings" className="inline-flex items-center gap-2 text-muted hover:text-ink">
-        <ArrowLeft size={16}/> All bookings
+    <div className="max-w-4xl mx-auto space-y-6 md:space-y-8">
+      <Link href="/bookings" className="inline-flex items-center space-x-2 text-[#777] hover:text-[#111] transition-colors">
+        <ArrowLeft size={18} />
+        <span>Back to Bookings</span>
       </Link>
-      <div className="detail-columns">
-        <div className="detail-group">
-          <section className="panel shoot-detail">
-            <header className="tile swatch-heading" style={{ '--swatch': color } as React.CSSProperties}>
-              <div className="swatch-top">
-                <Camera size={19} fill="currentColor"/><span>{b.reference}</span>
-                <div className="flex flex-wrap gap-1">
-                  <BookingBadge value={b.status}/>
-                  <BookingBadge value={b.payment_status || (b.payment_confirmed ? 'paid' : null)}/>
+
+      <header className="flex flex-col md:flex-row md:justify-between md:items-start gap-4 md:gap-6">
+        <div>
+          <div className="flex flex-wrap items-center gap-2 mb-2">
+            <span className="text-[#ff4d94] font-bold tracking-wider uppercase">{b.reference}</span>
+            <span className="bg-[#111] text-white text-xs px-2 py-1 font-medium">{statusLabel(b.status)}</span>
+            {b.payment_confirmed && (
+              <span className="bg-[#ff4d94] text-white text-xs px-2 py-1 font-medium">Paid</span>
+            )}
+          </div>
+          <h1 className="font-serif text-3xl md:text-4xl text-[#111] leading-tight">{b.client_name}</h1>
+          <p className="text-[#777] mt-1">{b.plan?.name ?? '—'}</p>
+        </div>
+        {b.client_phone && (
+          <a
+            href={whatsappHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center justify-center space-x-2 bg-[#25D366] text-white px-4 sm:px-6 py-3 font-medium hover:bg-[#128C7E] transition-colors shadow-[4px_4px_0px_0px_rgba(17,17,17,1)] border border-[#111] w-full sm:w-auto"
+          >
+            <MessageCircle size={20} />
+            <span>Open WhatsApp</span>
+          </a>
+        )}
+      </header>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 md:gap-8">
+        <div className="md:col-span-2 space-y-6 md:space-y-8">
+          <section className="bg-white border border-[#111] p-5 sm:p-6 md:p-8 shadow-[4px_4px_0px_0px_rgba(17,17,17,1)]">
+            <h2 className="font-serif text-2xl text-[#111] mb-6 border-b border-[#e8e6e1] pb-2">Event Details</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+              <div>
+                <span className="block text-sm text-[#777] mb-1">Date</span>
+                <div className="flex items-center space-x-2 text-[#111] font-medium">
+                  <CalIcon size={18} className="text-[#ff4d94]" />
+                  <span>{formatDate(b.date)}</span>
                 </div>
               </div>
               <div>
-                <p>{formatDate(b.date)} · {clock(b.start_minutes)}–{clock(b.end_minutes)}</p>
-                <h1 className="mt-1">{b.client_name}</h1>
-              </div>
-            </header>
-            <div className="detail-body">
-              <h2>{b.plan?.name || 'Shoot details'} <span className="muted text-sm font-normal tracking-normal">· {durationLabel}</span></h2>
-              <div className="detail-lines">
-                <p><MapPin size={16}/>{b.location?.name || 'Location pending'}</p>
-                {b.group_size > 0 && <p><Users size={16}/>{b.group_size} {b.group_size === 1 ? 'person' : 'people'}</p>}
-              </div>
-              {addonNames.length > 0 && <p className="mt-3">Add-ons · {addonNames.join(', ')}</p>}
-              <div className="detail-divider flex gap-3 items-center">
-                <Avatar name={b.assigned_member?.name || '–'} color={b.assigned_member?.color}/>
-                <div>
-                  <p className="text-xs muted">Photographer</p>
-                  <p className="font-medium">{b.assigned_member?.name ?? 'Unassigned'}</p>
+                <span className="block text-sm text-[#777] mb-1">Time</span>
+                <div className="flex items-center space-x-2 text-[#111] font-medium">
+                  <Clock size={18} className="text-[#ff4d94]" />
+                  <span>{`${String(Math.floor(b.start_minutes/60)).padStart(2,'0')}:${String(b.start_minutes%60).padStart(2,'0')}`} - {`${String(Math.floor(b.end_minutes/60)).padStart(2,'0')}:${String(b.end_minutes%60).padStart(2,'0')}`} ({durationLabel})</span>
                 </div>
               </div>
-              {canEdit && active && <div className="detail-divider space-y-3">
-                {rescheduled && <p>Review the customer’s new date and time before confirming.</p>}
-                <div className="flex flex-wrap gap-2">
-                  {(b.status === 'pending_confirmation' || rescheduled || b.status === 'confirmed') &&
-                    <button className="btn primary" disabled={saving || refundBusy}
-                      onClick={() => updateStatus(b.status === 'confirmed' ? 'completed' : 'confirmed')}>
-                      <Check size={15}/>{saving ? 'Saving…' : b.status === 'confirmed' ? 'Mark completed' : rescheduled ? 'Confirm reschedule' : 'Confirm booking'}
-                    </button>}
-                  {b.payment_status !== 'paid' &&
-                    <button className="btn danger" disabled={saving || refundBusy} onClick={() => setCancelOpen(true)}>Cancel booking</button>}
+              <div className="sm:col-span-2">
+                <span className="block text-sm text-[#777] mb-1">Location</span>
+                <div className="flex items-center space-x-2 text-[#111] font-medium">
+                  <MapPin size={18} className="text-[#ff4d94]" />
+                  <span>{b.location?.name ?? '—'}</span>
                 </div>
-                {b.payment_status === 'paid' && !canViewFinances && <p className="text-xs muted">Contact Shion to cancel a paid booking.</p>}
-              </div>}
-              {error && !refundOpen && !cancelOpen && <p className="notice mt-4" role="alert">{error}</p>}
+              </div>
+              <div className="sm:col-span-2">
+                <span className="block text-sm text-[#777] mb-1">Assigned Photographer</span>
+                <span className="text-[#111] font-medium">{b.assigned_member?.name ?? 'Unassigned'}</span>
+              </div>
+              {!!b.addon_names?.length && (
+                <div className="sm:col-span-2">
+                  <span className="block text-sm text-[#777] mb-1">Add-ons</span>
+                  <span className="text-[#111] font-medium">{b.addon_names.join(', ')}</span>
+                </div>
+              )}
             </div>
           </section>
 
-          {(b.special_requests || b.retouch_notes) && <section className="panel detail-body space-y-4">
-            <h2>Client notes</h2>
-            {b.special_requests && <div><h3>Special requests</h3><p className="whitespace-pre-wrap">{b.special_requests}</p></div>}
-            {b.retouch_notes && <div><h3>Retouch notes</h3><p className="whitespace-pre-wrap">{b.retouch_notes}</p></div>}
-          </section>}
+          {(b.special_requests || b.retouch_notes) && (
+            <section className="bg-white border border-[#111] p-5 sm:p-6 md:p-8 shadow-[4px_4px_0px_0px_rgba(17,17,17,1)]">
+              <h2 className="font-serif text-xl md:text-2xl text-[#111] mb-6 border-b border-[#e8e6e1] pb-2">Client Notes</h2>
+              {b.special_requests && (
+                <div className="mb-4">
+                  <span className="block text-xs text-[#777] uppercase tracking-wider mb-1">Special Requests</span>
+                  <p className="text-[#444] leading-relaxed">{b.special_requests}</p>
+                </div>
+              )}
+              {b.retouch_notes && (
+                <div>
+                  <span className="block text-xs text-[#777] uppercase tracking-wider mb-1">Retouch Notes</span>
+                  <p className="text-[#444] leading-relaxed">{b.retouch_notes}</p>
+                </div>
+              )}
+            </section>
+          )}
         </div>
 
-        <div className="detail-group">
-          <section className="panel detail-body">
-            <h2>Contact</h2>
-            <div className="detail-lines">
-              {b.client_email && <a href={`mailto:${b.client_email}`}><Mail size={16}/>{b.client_email}</a>}
-              {b.client_phone && <a href={`tel:${b.client_phone}`}><Phone size={16}/>{b.client_phone}</a>}
-              {b.client_country && <p><Globe size={16}/>{b.client_country}</p>}
-              {!b.client_email && !b.client_phone && <p className="muted">No contact details provided.</p>}
-            </div>
-            {b.client_phone && <a href={whatsappHref} target="_blank" rel="noopener noreferrer" className="btn mt-4">
-              <MessageCircle size={16}/>Open WhatsApp
-            </a>}
-          </section>
-          {canViewFinances && totalPrice !== undefined && (
-            <section className="panel detail-body">
-              <h2 className="flex items-center justify-between mb-4">Payment<CreditCard size={17} className="muted"/></h2>
-              <div className="flex items-center justify-between">
-                <span className="muted">Total charged</span><span>${Number(totalPrice).toFixed(2)}</span>
+        <div className="space-y-8">
+          <section className="bg-[#fcfbf9] border border-[#111] p-6">
+            <h3 className="font-serif text-xl text-[#111] mb-4">Client Info</h3>
+            <div className="space-y-4">
+              <div>
+                <span className="block text-xs text-[#777] uppercase tracking-wider">Name</span>
+                <span className="text-[#111] font-medium">{b.client_name}</span>
               </div>
-              {refundedCents > 0 && <div className="flex items-center justify-between mt-2">
-                <span className="muted">Refunded</span><span>−${(refundedCents / 100).toFixed(2)}</span>
-              </div>}
-              <div className="flex items-center justify-between mt-3 pt-3 border-t border-line font-semibold">
-                <span>Net</span><span className="text-lg">${remaining}</span>
+              <div>
+                <span className="block text-xs text-[#777] uppercase tracking-wider">Email</span>
+                <span className="text-[#111] font-medium">{b.client_email}</span>
+              </div>
+              <div>
+                <span className="block text-xs text-[#777] uppercase tracking-wider">Phone</span>
+                <span className="text-[#111] font-medium">{b.client_phone}</span>
+              </div>
+              <div>
+                <span className="block text-xs text-[#777] uppercase tracking-wider">Country</span>
+                <span className="text-[#111] font-medium">{b.client_country}</span>
+              </div>
+              <div>
+                <span className="block text-xs text-[#777] uppercase tracking-wider">Group Size</span>
+                <span className="text-[#111] font-medium">{b.group_size} {b.group_size > 1 ? 'People' : 'Person'}</span>
+              </div>
+            </div>
+          </section>
+
+          {canViewFinances && b.total_price !== undefined && (
+            <section className="bg-[#fcfbf9] border border-[#111] p-6">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="font-serif text-xl text-[#111]">Payment</h3>
+                <span className={`px-2 py-1 text-xs font-medium ${paymentStatusTone(b.payment_status)}`}>
+                  {paymentStatusLabel(b.payment_status)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-[#777] text-sm">Total Charged</span>
+                <span className="text-[#111] font-bold text-xl">${b.total_price}</span>
+              </div>
+              {refundedCents > 0 && (
+                <div className="flex items-center justify-between mt-2">
+                  <span className="text-[#777] text-sm">Refunded</span>
+                  <span className="text-blue-700 font-medium">-${(refundedCents / 100).toFixed(2)}</span>
+                </div>
+              )}
+              <div className="flex items-center justify-between mt-2 pt-2 border-t border-[#e8e6e1]">
+                <span className="text-[#777] text-sm">Net</span>
+                <span className="text-[#111] font-bold">${(b.total_price - refundedCents / 100).toFixed(2)}</span>
               </div>
 
-              {bookingAddons.length > 0 && (
-                <div className="mt-4 pt-4 border-t border-line space-y-2">
-                  <span className="block text-xs text-muted">Add-ons</span>
-                  {bookingAddons.map((ba, i) => (
+              {addons.length > 0 && (
+                <div className="mt-4 pt-4 border-t border-[#e8e6e1] space-y-2">
+                  <span className="block text-xs text-[#777] uppercase tracking-wider">Add-ons</span>
+                  {addons.map((ba, i) => (
                     <div key={i} className="flex justify-between text-sm">
-                      <span className="text-muted">{ba.addon?.name ?? 'Add-on'}</span>
-                      <span className="text-ink">+${ba.price_snapshot}</span>
+                      <span className="text-[#777]">{ba.addon?.name ?? 'Add-on'}</span>
+                      <span className="text-[#111]">+${ba.price_snapshot}</span>
                     </div>
                   ))}
                 </div>
               )}
 
               {(b.stripe_payment_intent_id || b.stripe_charge_id || b.stripe_refund_id) && (
-                <details className="mt-4 pt-4 border-t border-line space-y-2 text-[11px] font-mono text-muted break-all">
-                  <summary className="font-sans text-xs cursor-pointer">Stripe references</summary>
+                <div className="mt-4 pt-4 border-t border-[#e8e6e1] space-y-2 text-[11px] font-mono text-[#777] break-all">
                   {b.stripe_payment_intent_id && (
-                    <div><span className="block text-muted uppercase">Payment Intent</span>{b.stripe_payment_intent_id}</div>
+                    <div><span className="block text-[#aaa] uppercase">Payment Intent</span>{b.stripe_payment_intent_id}</div>
                   )}
                   {b.stripe_charge_id && (
-                    <div><span className="block text-muted uppercase">Charge</span>{b.stripe_charge_id}</div>
+                    <div><span className="block text-[#aaa] uppercase">Charge</span>{b.stripe_charge_id}</div>
                   )}
                   {b.stripe_refund_id && (
-                    <div><span className="block text-muted uppercase">Last Refund</span>{b.stripe_refund_id}</div>
+                    <div><span className="block text-[#aaa] uppercase">Last Refund</span>{b.stripe_refund_id}</div>
                   )}
-                </details>
+                </div>
               )}
-              {canRefund && <div className="detail-divider">
-                <button className="btn danger" disabled={saving} onClick={() => {
-                  setRefundCancelBooking(true);
-                  setRefundAmount('');
-                  setRefundReason('');
-                  setError(null);
-                  setRefundOpen(true);
-                }}><RotateCcw size={15}/>Issue refund</button>
-                {canEdit && active && <p className="mt-3 text-xs muted">To cancel this paid booking, select “Also cancel this booking” when issuing the refund.</p>}
-              </div>}
+            </section>
+          )}
+
+          {canViewFinances && b.total_price !== undefined && b.payment_status === 'paid' && b.status !== 'cancelled' && (
+            <section>
+              {!refundOpen ? (
+                <button
+                  onClick={() => { setRefundOpen(true); setRefundCancelBooking(true); setRefundAmount(''); }}
+                  className="w-full border border-[#ff4d94] text-[#ff4d94] py-3 font-medium hover:bg-[#ff4d94] hover:text-white transition-colors"
+                >
+                  Issue Refund
+                </button>
+              ) : (
+                <div className="border border-[#111] bg-white p-5 space-y-4">
+                  <div>
+                    <label className="block text-xs text-[#777] uppercase tracking-wider mb-2">Amount (USD, leave empty for full remaining)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      placeholder={`Remaining: $${(b.total_price - refundedCents / 100).toFixed(2)}`}
+                      value={refundAmount}
+                      onChange={(e) => setRefundAmount(e.target.value)}
+                      className="w-full border border-[#e8e6e1] px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#777] uppercase tracking-wider mb-2">Reason (optional)</label>
+                    <input
+                      type="text"
+                      value={refundReason}
+                      onChange={(e) => setRefundReason(e.target.value)}
+                      className="w-full border border-[#e8e6e1] px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <label className="flex items-center gap-2 text-sm text-[#444]">
+                    <input
+                      type="checkbox"
+                      checked={refundCancelBooking}
+                      onChange={(e) => setRefundCancelBooking(e.target.checked)}
+                    />
+                    <span>Also cancel this booking</span>
+                  </label>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={submitRefund}
+                      disabled={refundBusy}
+                      className="flex-1 bg-[#111] text-white py-2 text-sm font-medium hover:bg-[#333] transition-colors disabled:opacity-50"
+                    >
+                      {refundBusy ? 'Processing…' : 'Issue Refund'}
+                    </button>
+                    <button
+                      onClick={() => { setRefundOpen(false); setRefundAmount(''); setRefundReason(''); setError(null); }}
+                      className="flex-1 border border-[#111] text-[#111] py-2 text-sm font-medium hover:bg-[#111] hover:text-white transition-colors"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-[#777] leading-relaxed">Refund is issued to the customer&apos;s original payment method and typically settles within 5–10 business days.</p>
+                </div>
+              )}
+            </section>
+          )}
+
+          {canEdit && (
+            <section className="space-y-3">
+              {b.status === 'pending_reschedule_confirmation' && (
+                <div className="border border-violet-300 bg-violet-50 p-3 text-sm text-violet-800 font-medium mb-1">
+                  ↻ Customer rescheduled — please review the new date and confirm.
+                </div>
+              )}
+              {(b.status === 'pending_confirmation' || b.status === 'pending_reschedule_confirmation') && (
+                <button
+                  onClick={() => updateStatus('confirmed')}
+                  disabled={saving}
+                  className="w-full border border-[#111] bg-white py-3 font-medium text-[#111] hover:bg-[#111] hover:text-white transition-colors disabled:opacity-50"
+                >
+                  {b.status === 'pending_reschedule_confirmation' ? 'Confirm Reschedule' : 'Confirm Booking'}
+                </button>
+              )}
+              {b.status === 'confirmed' && (
+                <button
+                  onClick={() => updateStatus('completed')}
+                  disabled={saving}
+                  className="w-full border border-[#111] bg-white py-3 font-medium text-[#111] hover:bg-[#111] hover:text-white transition-colors disabled:opacity-50"
+                >
+                  Mark as Completed
+                </button>
+              )}
+              {b.status !== 'cancelled' && b.status !== 'completed' && b.payment_status !== 'paid' && (
+                <button
+                  onClick={() => updateStatus('cancelled')}
+                  disabled={saving}
+                  className="w-full border border-[#ff4d94] text-[#ff4d94] py-3 font-medium hover:bg-[#ff4d94] hover:text-white transition-colors disabled:opacity-50"
+                >
+                  Cancel Booking
+                </button>
+              )}
+              {b.status !== 'cancelled' && b.status !== 'completed' && b.payment_status === 'paid' && (
+                <p className="text-xs text-[#777] text-center">
+                  {canViewFinances
+                    ? 'To cancel a paid booking, use “Issue Refund” above and select “Also cancel this booking”.'
+                    : 'Contact Shion to cancel a paid booking.'}
+                </p>
+              )}
             </section>
           )}
         </div>
       </div>
-      {canRefund && refundOpen && (
-        <Dialog title="Issue refund" context={context} color="var(--peach)" icon={RotateCcw} busy={refundBusy} close={closeDialog}>
-          <div className="space-y-4">
-            <label className="block">Amount in USD
-              <input type="text" inputMode="decimal" maxLength={12} placeholder={`$${remaining}`}
-                value={refundAmount} onChange={e => setRefundAmount(e.target.value)} className="field"/>
-            </label>
-            <p className="muted text-xs">Leave blank to refund the remaining ${remaining} to the original payment method.</p>
-            <label className="block">Reason (optional)
-              <input type="text" value={refundReason} onChange={e => setRefundReason(e.target.value)} className="field"/>
-            </label>
-            <label className="flex items-center gap-2">
-              <input type="checkbox" checked={refundCancelBooking} onChange={e => setRefundCancelBooking(e.target.checked)}/>
-              Also cancel this booking
-            </label>
-            {error && <p className="notice" role="alert">{error}</p>}
-            <footer className="flex justify-end gap-2">
-              <button disabled={refundBusy} onClick={closeDialog} className="btn">Go back</button>
-              <button onClick={submitRefund} disabled={refundBusy} className="btn danger">
-                {refundBusy ? 'Processing…' : `Refund $${refundAmount || remaining}`}
-              </button>
-            </footer>
-          </div>
-        </Dialog>
-      )}
-      {canEdit && cancelOpen && <Dialog title="Cancel booking?" icon={Camera} color="var(--berry)" context={context} close={closeDialog} busy={saving}>
-        <p>This cancels the shoot on {formatDate(b.date)} at {clock(b.start_minutes)}.</p>
-        {error && <p className="notice mt-3" role="alert">{error}</p>}
-        <footer className="flex gap-2 justify-end mt-5">
-          <button className="btn" disabled={saving} onClick={closeDialog}>Go back</button>
-          <button className="btn danger" disabled={saving} onClick={() => updateStatus('cancelled')}>Cancel booking</button>
-        </footer>
-      </Dialog>}
     </div>
   );
 }

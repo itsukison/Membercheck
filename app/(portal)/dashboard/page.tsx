@@ -1,160 +1,189 @@
 'use client';
-
+import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
-import { ArrowUpRight, Camera, Check, ChevronRight } from 'lucide-react';
-import { useAuth } from '@/lib/AuthContext';
-import { clock, dateKey, shiftDate } from '@/lib/calendar';
+import { Calendar as CalIcon, Clock, MapPin, Check, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { Dialog } from '@/components/dialog';
-import './home.css';
+import { useAuth } from '@/lib/AuthContext';
 
-type Booking = {
+type BookingRow = {
   id: string;
+  reference: string;
   client_name: string;
   date: string;
   start_minutes: number;
   end_minutes: number;
   status: string;
   location: { name: string } | null;
+  plan: { name: string } | null;
 };
 
-const columns = 'id, client_name, date, start_minutes, end_minutes, status, location:locations(name)';
-const colors = ['blue', 'mint', 'lilac', 'peach', 'berry', 'lemon'];
-
-function colorFor(booking: Booking, confirmed: Booking[]) {
-  return { '--swatch': `var(--${colors[confirmed.indexOf(booking) % colors.length]})` } as React.CSSProperties;
+function formatDate(dateStr: string) {
+  const d = new Date(dateStr + 'T00:00:00');
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-function hours(booking: Booking) {
-  return `${clock(booking.start_minutes)}–${clock(booking.end_minutes)}`;
-}
-
-function shortDate(date: string) {
-  return new Date(date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+function formatWindow(startMin: number, endMin: number) {
+  const fmt = (m: number) =>
+    `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  return `${fmt(startMin)} - ${fmt(endMin)}`;
 }
 
 export default function Dashboard() {
   const { member } = useAuth();
-  const [today, setToday] = useState(() => dateKey(new Date()));
-  const [offset, setOffset] = useState(0);
-  const [pending, setPending] = useState<Booking[]>([]);
-  const [confirmed, setConfirmed] = useState<Booking[]>([]);
+  const [pending, setPending] = useState<BookingRow[]>([]);
+  const [todayBookings, setTodayBookings] = useState<BookingRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [reject, setReject] = useState<Booking>();
-  const [notice, setNotice] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [revision, setRevision] = useState(0);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const timer = setInterval(() => setToday(dateKey(new Date())), 30000);
-    return () => clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
+  const load = useCallback(async () => {
     if (!member) return;
-    const controller = new AbortController();
-    const assigned = () => supabase.from('staff_bookings').select(columns).eq('assigned_member_id', member.id)
-      .order('date').order('start_minutes');
-    Promise.all([
-      assigned().in('status', ['pending_confirmation', 'pending_reschedule_confirmation']).abortSignal(controller.signal),
-      assigned().eq('status', 'confirmed').gte('date', today).abortSignal(controller.signal),
-    ]).then(([requests, shoots]) => {
-      if (controller.signal.aborted) return;
-      setError(requests.error?.message || shoots.error?.message || '');
-      setPending((requests.data ?? []) as unknown as Booking[]);
-      setConfirmed((shoots.data ?? []) as unknown as Booking[]);
-      setLoading(false);
-      setBusy(false);
-    });
-    return () => controller.abort();
-  }, [member, today, revision]);
+    setLoading(true);
+    const today = new Date().toISOString().slice(0, 10);
+    const [pendingRes, todayRes] = await Promise.all([
+      supabase
+        .from('staff_bookings')
+        .select('id, reference, client_name, date, start_minutes, end_minutes, status, location:locations(name), plan:plans(name)')
+        .eq('assigned_member_id', member.id)
+        .in('status', ['pending_confirmation', 'pending_reschedule_confirmation'])
+        .order('date', { ascending: true }),
+      supabase
+        .from('staff_bookings')
+        .select('id, reference, client_name, date, start_minutes, end_minutes, status, location:locations(name), plan:plans(name)')
+        .eq('assigned_member_id', member.id)
+        .eq('status', 'confirmed')
+        .eq('date', today)
+        .order('start_minutes', { ascending: true }),
+    ]);
+
+    if (pendingRes.error || todayRes.error) {
+      setError(pendingRes.error?.message ?? todayRes.error?.message ?? 'Failed to load bookings.');
+    } else {
+      setPending((pendingRes.data ?? []) as unknown as BookingRow[]);
+      setTodayBookings((todayRes.data ?? []) as unknown as BookingRow[]);
+      setError(null);
+    }
+    setLoading(false);
+  }, [member]);
 
   useEffect(() => {
-    if (!notice) return;
-    const timer = setTimeout(() => setNotice(''), 3000);
-    return () => clearTimeout(timer);
-  }, [notice]);
+    load();
+  }, [load]);
 
-  async function respond(booking: Booking, status: 'confirmed' | 'cancelled') {
-    if (!member || busy) return;
-    setBusy(true);
-    const { error } = await supabase.from('staff_bookings').update({ status })
-      .eq('id', booking.id).eq('assigned_member_id', member.id).eq('status', booking.status).select('id').single();
-    setReject(undefined);
-    if (error) {
-      setError(error.message);
-      setBusy(false);
-    } else {
-      setNotice(status === 'confirmed' ? 'Booking confirmed' : 'Booking rejected');
-      setRevision(previous => previous + 1);
-    }
-  }
+  const handleConfirm = async (id: string) => {
+    const { error } = await supabase
+      .from('staff_bookings')
+      .update({ status: 'confirmed' })
+      .eq('id', id);
+    if (error) { setError(error.message); return; }
+    await load();
+  };
 
-  const dates = Array.from({ length: 7 }, (_, i) => shiftDate(new Date(today + 'T12:00:00'), i));
-  const day = dateKey(dates[offset]);
-  const bookings = confirmed.filter(b => b.date === day);
-  const nextShoot = !bookings.length && confirmed.find(b => b.date > day);
-  const dayTitle = offset === 0 ? 'Today' : offset === 1 ? 'Tomorrow' : dates[offset].toLocaleDateString('en-US', { weekday: 'long' });
+  const handleReject = async (id: string) => {
+    const { error } = await supabase
+      .from('staff_bookings')
+      .update({ status: 'cancelled' })
+      .eq('id', id);
+    if (error) { setError(error.message); return; }
+    await load();
+  };
 
-  return <div className="home">
-    <h1 className="sr-only">My schedule</h1>
-    {error && <p role="alert" className="notice">{error}</p>}
-    {loading ? <p className="muted">Loading your schedule…</p> : <>
-      <div className="day-picker">
-        {dates.map((date, i) => {
-          const shoots = confirmed.filter(b => b.date === dateKey(date));
-          return <button key={dateKey(date)} aria-pressed={i === offset} onClick={() => setOffset(i)}
-            aria-current={i === 0 ? 'date' : undefined} aria-label={`${date.toDateString()}, ${shoots.length} confirmed`}>
-            {date.toLocaleDateString('en-US', { weekday: 'short' })}
-            <strong>{date.getDate()}</strong>
-            <span>{shoots.slice(0, 4).map(b => <i key={b.id} style={colorFor(b, confirmed)}/>)}</span>
-          </button>;
-        })}
-      </div>
-      <div className="home-columns">
-        <section className="day-schedule">
-          <h2>{dayTitle}<span>{dates[offset].toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span></h2>
-          {!!bookings.length && <div className="shoot-grid">
-            {bookings.map(b => <Link key={b.id} href={`/bookings/${b.id}`} className="tile" style={colorFor(b, confirmed)}>
-              <div className="shoot-head"><Camera size={17}/><ArrowUpRight size={16}/></div>
-              <div>
-                <p>{hours(b)} · {b.location?.name || 'Location pending'}</p>
-                <h3>{b.client_name}</h3>
+  return (
+    <div className="max-w-5xl mx-auto space-y-8 md:space-y-12">
+      <header>
+        <h1 className="font-serif text-3xl md:text-4xl text-[#111] leading-tight">Welcome back{member ? `, ${member.name}` : ''}</h1>
+        <p className="text-[#777] mt-2">Here is your schedule and pending assignments.</p>
+      </header>
+
+      {error && (
+        <div className="border border-[#ff4d94] bg-[#ff4d94]/5 text-[#ff4d94] p-4">{error}</div>
+      )}
+
+      {loading ? (
+        <p className="text-[#777]">Loading…</p>
+      ) : (
+        <>
+          {pending.length > 0 && (
+            <section className="space-y-4">
+              <h2 className="font-serif text-xl md:text-2xl text-[#111] flex items-center space-x-2">
+                <span className="w-2 h-2 rounded-full bg-[#ff4d94]"></span>
+                <span>Pending Auto-Assignments</span>
+              </h2>
+              <p className="text-sm text-[#777] mb-4">These bookings were automatically assigned to you based on your availability. Please confirm or reject them.</p>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                {pending.map(b => (
+                  <div key={b.id} className="bg-white border border-[#ff4d94] p-4 sm:p-6 shadow-[4px_4px_0px_0px_rgba(255,77,148,0.2)] flex flex-col justify-between">
+                    <div>
+                      <div className="flex flex-wrap justify-between items-start gap-2 mb-4">
+                        <span className="text-[#ff4d94] font-bold tracking-wider uppercase text-sm">{b.reference}</span>
+                        <span className={`text-xs px-2 py-1 font-medium ${b.status === 'pending_reschedule_confirmation' ? 'bg-violet-100 text-violet-700' : 'bg-[#ff4d94]/10 text-[#ff4d94]'}`}>
+                          {b.status === 'pending_reschedule_confirmation' ? 'Reschedule Review' : 'Action Required'}
+                        </span>
+                      </div>
+                      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 mb-4">
+                        <h3 className="text-lg sm:text-xl font-medium text-[#111]">{b.client_name}</h3>
+                        <Link href={`/bookings/${b.id}`} className="text-sm font-medium text-[#111] underline underline-offset-2 hover:text-[#ff4d94] transition-colors">
+                          View Details
+                        </Link>
+                      </div>
+                      <div className="space-y-3 text-sm text-[#777]">
+                        <div className="flex items-center space-x-3"><CalIcon size={16} className="text-[#111]" /><span>{formatDate(b.date)}</span></div>
+                        <div className="flex items-center space-x-3"><Clock size={16} className="text-[#111]" /><span>{formatWindow(b.start_minutes, b.end_minutes)}</span></div>
+                        <div className="flex items-center space-x-3"><MapPin size={16} className="text-[#111]" /><span>{b.location?.name ?? '—'}</span></div>
+                      </div>
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-3 mt-8">
+                      <button onClick={() => handleConfirm(b.id)} className="flex-1 flex items-center justify-center space-x-2 bg-[#111] text-white py-2.5 hover:bg-[#ff4d94] transition-colors font-medium">
+                        <Check size={16} /><span>Confirm</span>
+                      </button>
+                      <button onClick={() => handleReject(b.id)} className="flex-1 flex items-center justify-center space-x-2 border border-[#111] text-[#111] py-2.5 hover:bg-[#fcfbf9] transition-colors font-medium">
+                        <X size={16} /><span>Reject</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
-            </Link>)}
-          </div>}
-          {!bookings.length && !error && <p className="muted">No shoots scheduled.</p>}
-          {nextShoot && <Link href={`/bookings/${nextShoot.id}`} className="upcoming" style={colorFor(nextShoot, confirmed)}>
-            <i/><span>Next shoot<small>{shortDate(nextShoot.date)} · {hours(nextShoot)}</small></span>
-            <span>{nextShoot.client_name}<small>{nextShoot.location?.name}</small></span>
-            <ChevronRight size={16} className="muted"/>
-          </Link>}
-        </section>
-        {!!pending.length && <section className="requests">
-          <h2>Needs confirmation</h2>
-          {pending.map(b => <article key={b.id} className="panel">
-            <Link href={`/bookings/${b.id}`}>
-              <div className="request-heading"><h3>{b.client_name}</h3><ArrowUpRight size={16}/></div>
-              <p>{shortDate(b.date)} · {hours(b)}</p>
-              <p className="muted">{b.status === 'pending_reschedule_confirmation' && <strong>Rescheduled · </strong>}{b.location?.name || 'Location pending'}</p>
-            </Link>
-            <div className="request-actions">
-              <button className="btn primary" disabled={busy} onClick={() => respond(b, 'confirmed')}><Check size={15}/>Confirm</button>
-              <button className="btn" disabled={busy} onClick={() => setReject(b)}>Reject</button>
+            </section>
+          )}
+
+          <section className="space-y-4">
+            <h2 className="font-serif text-xl md:text-2xl text-[#111]">Today&apos;s Bookings</h2>
+            <div className="bg-white border border-[#111] shadow-[4px_4px_0px_0px_rgba(17,17,17,1)]">
+              {todayBookings.length > 0 ? (
+                <div className="divide-y divide-[#e8e6e1]">
+                  {todayBookings.map(b => (
+                    <div key={b.id} className="p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-[#fcfbf9] transition-colors">
+                      <div className="flex flex-col sm:flex-row gap-3 sm:gap-6 sm:items-center">
+                        <div className="text-left sm:text-center min-w-[80px]">
+                          <span className="block text-lg font-bold text-[#111]">{`${String(Math.floor(b.start_minutes/60)).padStart(2,'0')}:${String(b.start_minutes%60).padStart(2,'0')}`}</span>
+                          <span className="block text-xs text-[#777] uppercase tracking-wider">Start</span>
+                        </div>
+                        <div className="w-px h-12 bg-[#e8e6e1] hidden sm:block"></div>
+                        <div>
+                          <div className="flex items-center space-x-3 mb-1">
+                            <span className="text-[#ff4d94] font-bold tracking-wider uppercase text-xs">{b.reference}</span>
+                            <span className="bg-[#111] text-white text-[10px] px-2 py-0.5 uppercase tracking-wider">Confirmed</span>
+                          </div>
+                          <h3 className="text-lg font-medium text-[#111]">{b.client_name}</h3>
+                          <div className="flex items-center space-x-2 text-sm text-[#777] mt-1">
+                            <MapPin size={14} /><span>{b.location?.name ?? '—'}</span>
+                          </div>
+                        </div>
+                      </div>
+                      <Link href={`/bookings/${b.id}`} className="border border-[#111] px-4 py-2 text-sm font-medium hover:bg-[#111] hover:text-white transition-colors text-center">
+                        View Details
+                      </Link>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="p-8 text-center text-[#777]">
+                  No bookings scheduled for today.
+                </div>
+              )}
             </div>
-          </article>)}
-        </section>}
-      </div>
-    </>}
-    {notice && <div className="home-message" role="status">{notice}</div>}
-    {reject && <Dialog icon={Camera} color="var(--berry)" context={reject.client_name} title="Reject assignment?" close={() => setReject(undefined)} busy={busy}>
-      <p>This cancels {reject.client_name}’s booking on {shortDate(reject.date)} at {clock(reject.start_minutes)}.</p>
-      <footer className="flex gap-2 justify-end mt-6">
-        <button className="btn" disabled={busy} onClick={() => setReject(undefined)}>Go back</button>
-        <button className="btn danger" disabled={busy} onClick={() => respond(reject, 'cancelled')}>Reject booking</button>
-      </footer>
-    </Dialog>}
-  </div>;
+          </section>
+        </>
+      )}
+    </div>
+  );
 }

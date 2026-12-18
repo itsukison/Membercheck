@@ -2,7 +2,6 @@ import type {NextConfig} from 'next';
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
-  devIndicators: false, // Keep the mobile Home button accessible during local previews.
   eslint: {
     ignoreDuringBuilds: true,
   },
