@@ -7,6 +7,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { stripe } from '@/lib/stripe';
 import { getUserSupabase } from '@/lib/supabase-server';
+import { canViewBookingFinances } from '@/lib/permissions';
 
 export const runtime = 'nodejs';
 
@@ -29,9 +30,9 @@ export async function POST(
   const { data: userData } = await supabase.auth.getUser();
   if (!userData?.user) return NextResponse.json({ error: 'Unauthenticated' }, { status: 401 });
 
-  // Confirm caller is staff.
-  const { data: memberRow } = await supabase.from('members').select('id, role').eq('id', userData.user.id).maybeSingle();
-  if (!memberRow) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  if (!await canViewBookingFinances(supabase)) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  }
 
   const { data: bookingRow, error: bErr } = await supabase
     .from('bookings')

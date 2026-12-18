@@ -1,0 +1,20 @@
+.auth {
+  min-height: 100dvh; padding: 122px 16px 52px; display: grid; place-content: center; justify-items: center;
+  background-image: linear-gradient(#e9e9eea6 1px, transparent 1px), linear-gradient(90deg, #e9e9eea6 1px, transparent 1px);
+  background-size: clamp(100px, 14vw, 220px) 112px; background-position: center;
+}
+.auth .panel { padding: clamp(24px, 5vw, 38px); width: min(418px, calc(100vw - 32px)); border-radius: 28px; position: relative; box-shadow: var(--lift); }
+.auth h1 { font-size: 29px; margin: 24px 0 22px; }
+.auth label { display: block; }
+.auth form { display: grid; gap: 16px; }
+.auth .btn { height: 44px; margin-top: 6px; font-size: 15px; }
+.auth-art { display: grid; position: relative; width: 100%; justify-items: center; }
+.auth-art span {
+  position: absolute; padding: 14px; width: min(140px, 33vw); height: 104px; transform-origin: bottom; bottom: -34px;
+  transform: translateX(var(--x)) rotate(var(--angle)); transition: transform .46s cubic-bezier(.2,.85,.2,1.3);
+}
+.auth-art span:nth-child(1) { --x: -78%; --angle: -19deg; --swatch: var(--mint); }
+.auth-art span:nth-child(2) { --x: 80%; --angle: 19deg; --swatch: var(--berry); }
+.auth-art span:nth-child(3) { --x: 24%; --angle: 8deg; --swatch: var(--lemon); bottom: -20px; }
+.auth-art span:nth-child(4) { --x: -29%; --angle: -8deg; --swatch: var(--blue); }
+.auth-art:hover span { transform: translateX(var(--x)) rotate(calc(var(--angle) * 1.6)) translateY(-9px); }

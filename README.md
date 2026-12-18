@@ -51,11 +51,12 @@ Internal team operations dashboard for the Shion photography studio. Manage team
 - Authentication is handled via `AuthContext` (`lib/AuthContext.tsx`).
 - On load, the portal layout verifies the session and fetches the member record from the `members` table.
 - Members with `status !== 'Active'` are signed out.
-- Two roles: **Photographer** (manage own availability) and **Leader** (manage all members, process refunds).
+- Two roles: **Photographer** (manage own availability) and **Leader** (manage all members).
+- Analytics, booking amounts, and refunds require Shion's active Leader account. Supabase checks her Auth user ID.
 
 ### Database
 
-The schema lives in Supabase (no local migrations). Key tables:
+The booking schema is shared with the customer app. Apply the [booking permissions migration](supabase/migrations/20261218063124_restrict_staff_booking_finances.sql) as part of the same release as the portal update. The portal reads operational details from `staff_bookings`, while customer-only accounts retain access to their own bookings. Staff restrictions also apply when the staff account is listed as the customer. Key tables:
 
 - **`members`** — `id`, `name`, `email`, `role`, `status`, `color`
 - **`bookings`** — client bookings linked to members via `assigned_member_id`

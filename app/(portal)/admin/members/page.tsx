@@ -1,7 +1,9 @@
 'use client';
-import React, { useState, useEffect, useCallback } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
-import { X } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Dialog } from '@/components/dialog';
+import { Avatar } from '@/components/studio';
+import { palette, swatch } from '@/lib/calendar';
+import { Pencil, Plus, UserRound } from 'lucide-react';
 import { CustomSelect } from '@/components/ui/custom-select';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/lib/AuthContext';
@@ -15,7 +17,7 @@ type Member = {
   color: string;
 };
 
-const PALETTE_COLORS = ['#ff4d94', '#3b82f6', '#10b981', '#f59e0b', '#8b5cf6'];
+const PALETTE_COLORS = Object.keys(palette);
 
 export default function AdminMembers() {
   const { member: currentMember } = useAuth();
@@ -31,25 +33,29 @@ export default function AdminMembers() {
   const [saving, setSaving] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
 
-  const loadMembers = useCallback(async () => {
-    setLoading(true);
-    const { data, error } = await supabase
-      .from('members')
-      .select('id, name, role, email, status, color')
-      .order('created_at', { ascending: true });
-
-    if (error) {
-      setError(error.message);
-    } else {
-      setMembers((data ?? []) as Member[]);
-      setError(null);
-    }
-    setLoading(false);
-  }, []);
+  const [revision, setRevision] = useState(0);
 
   useEffect(() => {
+    const controller = new AbortController();
+    async function loadMembers() {
+      const { data, error } = await supabase
+        .from('members')
+        .select('id, name, role, email, status, color')
+        .order('created_at', { ascending: true })
+        .abortSignal(controller.signal);
+      if (controller.signal.aborted) return;
+
+      if (error) {
+        setError(error.message);
+      } else {
+        setMembers((data ?? []) as Member[]);
+        setError(null);
+      }
+      setLoading(false);
+    }
     loadMembers();
-  }, [loadMembers]);
+    return () => controller.abort();
+  }, [revision]);
 
   const openAddModal = () => {
     setEditingMember(null);
@@ -132,224 +138,68 @@ export default function AdminMembers() {
       }
     }
 
-    await loadMembers();
+    setRevision(value => value + 1);
     setSaving(false);
     setIsModalOpen(false);
   };
 
   const canAddMembers = currentMember?.role === 'Leader';
 
-  return (
-    <div className="max-w-5xl mx-auto space-y-6 md:space-y-8">
-      <header className="flex flex-col md:flex-row md:justify-between md:items-end gap-4">
-        <div>
-          <h1 className="font-serif text-3xl md:text-4xl text-[#111] leading-tight">Team Members</h1>
-          <p className="text-[#777] mt-2">Manage photographers and their roles.</p>
-        </div>
-        {canAddMembers && (
-          <button
-            onClick={openAddModal}
-            className="bg-[#111] text-white px-6 py-2 font-medium hover:bg-[#ff4d94] transition-colors w-full sm:w-auto"
-          >
-            + Add Member
-          </button>
-        )}
-      </header>
 
-      {error && (
-        <div className="border border-[#ff4d94] bg-[#ff4d94]/5 text-[#ff4d94] p-4">
-          {error}
-        </div>
-      )}
-
-      <div className="bg-white border border-[#111] shadow-[4px_4px_0px_0px_rgba(17,17,17,1)]">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[600px]">
-            <thead>
-              <tr className="bg-[#fcfbf9] border-b border-[#111]">
-                <th className="p-4 font-medium text-[#111]">Name</th>
-                <th className="p-4 font-medium text-[#111]">Role</th>
-                <th className="p-4 font-medium text-[#111]">Email</th>
-                <th className="p-4 font-medium text-[#111]">Status</th>
-                <th className="p-4 font-medium text-[#111]">Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr><td colSpan={5} className="p-8 text-center text-[#777]">Loading…</td></tr>
-              ) : members.length === 0 ? (
-                <tr><td colSpan={5} className="p-8 text-center text-[#777]">No members yet.</td></tr>
-              ) : (
-                members.map((m) => (
-                  <tr key={m.id} className="border-b border-[#e8e6e1] hover:bg-[#fcfbf9]/50 transition-colors">
-                    <td className="p-4 text-[#111] font-medium">
-                      <div className="flex items-center space-x-2">
-                        <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: m.color ?? '#3b82f6' }} />
-                        <span>{m.name}</span>
-                      </div>
-                    </td>
-                    <td className="p-4">
-                      <span className={`px-2 py-1 text-xs font-medium border ${m.role === 'Leader' ? 'border-[#ff4d94] text-[#ff4d94]' : 'border-[#111] text-[#111]'}`}>
-                        {m.role}
-                      </span>
-                    </td>
-                    <td className="p-4 text-[#777]">{m.email}</td>
-                    <td className="p-4 text-[#777]">{m.status}</td>
-                    <td className="p-4">
-                      {canAddMembers ? (
-                        <button
-                          onClick={() => openEditModal(m)}
-                          className="text-[#111] hover:text-[#ff4d94] font-medium text-sm underline underline-offset-2"
-                        >
-                          Edit
-                        </button>
-                      ) : m.id === currentMember?.id ? (
-                        <button
-                          onClick={() => openEditModal(m)}
-                          className="text-[#111] hover:text-[#ff4d94] font-medium text-sm underline underline-offset-2"
-                        >
-                          Edit
-                        </button>
-                      ) : (
-                        <span className="text-[#ccc] text-sm">—</span>
-                      )}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <AnimatePresence>
-        {isModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/20 backdrop-blur-sm">
-            <motion.div
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 10 }}
-              className="bg-white border border-[#111] shadow-[8px_8px_0px_0px_rgba(17,17,17,1)] w-full max-w-md p-5 sm:p-6 relative max-h-[90vh] overflow-y-auto"
-            >
-              <button
-                onClick={() => setIsModalOpen(false)}
-                className="absolute top-4 right-4 text-[#777] hover:text-[#111]"
-              >
-                <X size={20} />
-              </button>
-
-              <h2 className="font-serif text-2xl text-[#111] mb-6">
-                {editingMember ? 'Edit Member' : 'Add New Member'}
-              </h2>
-
-              <form onSubmit={handleSave} className="space-y-4">
-                <div>
-                  <label className="block text-sm font-medium text-[#111] mb-1">Full Name</label>
-                  <input
-                    name="name"
-                    defaultValue={editingMember?.name}
-                    required
-                    className="w-full border border-[#111] p-2 focus:outline-none focus:border-[#ff4d94]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-[#111] mb-1">Email Address</label>
-                  <input
-                    name="email"
-                    type="email"
-                    defaultValue={editingMember?.email}
-                    disabled={!!editingMember}
-                    required
-                    className="w-full border border-[#111] p-2 focus:outline-none focus:border-[#ff4d94] disabled:bg-[#fcfbf9] disabled:text-[#777]"
-                  />
-                </div>
-                {!editingMember && (
-                  <div>
-                    <label className="block text-sm font-medium text-[#111] mb-1">Initial Password</label>
-                    <input
-                      name="password"
-                      type="password"
-                      minLength={8}
-                      required
-                      className="w-full border border-[#111] p-2 focus:outline-none focus:border-[#ff4d94]"
-                      placeholder="Min 8 characters"
-                    />
-                  </div>
-                )}
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-medium text-[#111] mb-1">Role</label>
-                    <CustomSelect
-                      name="role"
-                      value={role}
-                      onChange={(val: string) => setRole(val as 'Photographer' | 'Leader')}
-                      options={[
-                        { label: 'Photographer', value: 'Photographer' },
-                        { label: 'Leader', value: 'Leader' }
-                      ]}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-[#111] mb-1">Status</label>
-                    <CustomSelect
-                      name="status"
-                      value={status}
-                      onChange={(val: string) => setStatus(val as 'Active' | 'On Leave' | 'Inactive')}
-                      options={[
-                        { label: 'Active', value: 'Active' },
-                        { label: 'On Leave', value: 'On Leave' },
-                        { label: 'Inactive', value: 'Inactive' }
-                      ]}
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-[#111] mb-2">Calendar Color</label>
-                  <div className="flex items-center space-x-3">
-                    {PALETTE_COLORS.map((c) => (
-                      <button
-                        key={c}
-                        type="button"
-                        onClick={() => setColor(c)}
-                        className="w-8 h-8 rounded-full border-2 transition-all"
-                        style={{
-                          backgroundColor: c,
-                          borderColor: color === c ? '#111' : 'transparent',
-                          boxShadow: color === c ? '0 0 0 2px #fff, 0 0 0 4px #111' : 'none',
-                        }}
-                      />
-                    ))}
-                  </div>
-                </div>
-
-                {modalError && (
-                  <div className="text-sm text-[#ff4d94] border border-[#ff4d94] p-3 bg-[#ff4d94]/5">
-                    {modalError}
-                  </div>
-                )}
-
-                <div className="pt-4 flex justify-end space-x-3">
-                  <button
-                    type="button"
-                    onClick={() => setIsModalOpen(false)}
-                    className="px-4 py-2 border border-[#111] text-[#111] hover:bg-[#fcfbf9]"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={saving}
-                    className="px-6 py-2 bg-[#111] text-white hover:bg-[#ff4d94] transition-colors disabled:opacity-50"
-                  >
-                    {saving ? 'Saving…' : 'Save'}
-                  </button>
-                </div>
-              </form>
-            </motion.div>
+  return <div className="max-w-5xl mx-auto space-y-8">
+    <header className="page-head">
+      <h1>Team</h1>
+      {canAddMembers && <button className="btn primary" onClick={openAddModal}><Plus size={16}/>Add member</button>}
+    </header>
+    {error && <p className="notice" role="alert">{error}</p>}
+    {loading && <p className="muted">Loading team…</p>}
+    {!loading && !members.length && !error && <p className="muted">No members yet.</p>}
+    <div className="divide-y divide-line">
+      {members.map(m => (
+        <article key={m.id} className="flex items-center gap-3 py-4">
+          <Avatar name={m.name} color={m.color}/>
+          <div className="flex-1">
+            <h2 className="text-base">{m.name}</h2>
+            <a href={`mailto:${m.email}`} className="muted text-[13px] hover:underline">{m.email}</a>
           </div>
-        )}
-      </AnimatePresence>
+          {m.role === 'Leader' && <span className="text-xs font-medium">Leader</span>}
+          {m.status !== 'Active' && <span className="badge bg-mist text-muted">{m.status}</span>}
+          {(canAddMembers || currentMember?.id === m.id) &&
+            <button className="icon-button" aria-label={`Edit ${m.name}`} onClick={() => openEditModal(m)}><Pencil size={15}/></button>}
+        </article>
+      ))}
     </div>
-  );
+    {isModalOpen && <Dialog icon={UserRound} color={swatch(color)} context={editingMember?.name || 'Team'} title={editingMember ? 'Edit member' : 'Add member'} busy={saving} close={() => setIsModalOpen(false)}>
+      <form onSubmit={handleSave} className="space-y-4">
+        <label className="block">Full name<input name="name" defaultValue={editingMember?.name} required className="field"/></label>
+        <label className="block">Email<input name="email" type="email" defaultValue={editingMember?.email} disabled={!!editingMember} required className="field"/></label>
+        {!editingMember && <label className="block">Initial password
+          <input name="password" type="password" autoComplete="new-password" minLength={8} required className="field" placeholder="At least 8 characters"/>
+        </label>}
+        <div className="grid sm:grid-cols-2 gap-3">
+          <label>Role
+            <CustomSelect name="role" value={role} onChange={val => setRole(val as Member['role'])}
+              options={['Photographer', 'Leader'].map(value => ({ value, label: value }))}/>
+          </label>
+          <label>Status
+            <CustomSelect name="status" value={status} onChange={val => setStatus(val as Member['status'])}
+              options={['Active', 'On Leave', 'Inactive'].map(value => ({ value, label: value }))}/>
+          </label>
+        </div>
+        <fieldset>
+          <legend className="text-[13px] font-medium mb-3">Calendar color</legend>
+          <div className="flex gap-3">
+            {PALETTE_COLORS.map(c => <button type="button" key={c} aria-pressed={color === c}
+              aria-label={palette[c].slice(6, -1)} onClick={() => setColor(c)}
+              className="size-9 rounded-full aria-pressed:ring-2 ring-ink ring-offset-2" style={{ background: swatch(c) }}/>)}
+          </div>
+        </fieldset>
+        {modalError && <p role="alert" className="notice">{modalError}</p>}
+        <footer className="flex gap-2 justify-end pt-4">
+          <button type="button" className="btn" disabled={saving} onClick={() => setIsModalOpen(false)}>Cancel</button>
+          <button type="submit" className="btn primary" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+        </footer>
+      </form>
+    </Dialog>}
+  </div>;
 }

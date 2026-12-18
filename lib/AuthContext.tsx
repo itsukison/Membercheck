@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
+import { canViewBookingFinances } from '@/lib/permissions';
 
 export type Member = {
   id: string;
@@ -11,6 +12,7 @@ export type Member = {
   email: string;
   status: 'Active' | 'On Leave' | 'Inactive';
   color: string;
+  canViewFinances: boolean;
 };
 
 type AuthContextType = {
@@ -57,8 +59,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
 
+      const canViewFinances = await canViewBookingFinances(supabase);
       if (mounted) {
-        setMember(data as Member);
+        setMember({ ...data, canViewFinances } as Member);
         setLoading(false);
       }
     };
