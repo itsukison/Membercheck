@@ -56,7 +56,7 @@ Internal team operations dashboard for the Shion photography studio. Manage team
 
 ### Database
 
-The booking schema is shared with the customer app. Apply the [booking permissions migration](supabase/migrations/20261218063124_restrict_staff_booking_finances.sql) as part of the same release as the portal update. The portal reads operational details from `staff_bookings`, while customer-only accounts retain access to their own bookings. Staff restrictions also apply when the staff account is listed as the customer. Key tables:
+The booking schema is shared with the customer app. Apply the [booking permissions migration](supabase/migrations/20261218071029_restrict_staff_booking_finances.sql) as part of the same release as the portal update. The portal reads operational details from `staff_bookings`, while customer-only accounts retain access to their own bookings. Staff restrictions also apply when the staff account is listed as the customer. Key tables:
 
 - **`members`** — `id`, `name`, `email`, `role`, `status`, `color`
 - **`bookings`** — client bookings linked to members via `assigned_member_id`
