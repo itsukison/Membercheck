@@ -92,8 +92,9 @@ needs the existing `can_view_booking_finances` check to see the detailed report.
 Only Shion can access individual payments, customer activity and refund controls.
 For Itsuki, a server-only Supabase service client reads fixed report inputs and
 returns monthly aggregates only. Never expose the service key to the browser.
-Both reporting routes (including the Shion-only `GET /api/admin/payments`) require the server-only `STRIPE_SECRET_KEY` for the same Stripe account as
-the customer site, with permission to list charges. No new database migration is
+Both reporting routes (including the Shion-only `GET /api/admin/payments`) require a dedicated server-only `STRIPE_REPORTING_KEY` for the same Stripe account as
+the customer site. Use a restricted live key with Charges read access only in
+Vercel production. Keep the existing refund key (`STRIPE_SECRET_KEY`) separate. No new database migration is
 required. No refund or booking status is changed when opening a report.
 
 - Payment months use Stripe charge creation in Tokyo time. A full or partial refund

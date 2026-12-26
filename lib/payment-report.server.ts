@@ -1,3 +1,4 @@
+import Stripe from 'stripe';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { allRows, reconcile, type Booking, type Charge } from '@/lib/reporting';
 
@@ -11,11 +12,20 @@ export function reportProblem(error: unknown) {
 }
 
 async function capturedCharges() {
-  if (!process.env.STRIPE_SECRET_KEY) throw new ReportFailure('Stripe is not configured.');
-  const { stripe } = await import('@/lib/stripe');
+  // Keep live, read-only reporting independent from refund credentials.
+  const key = process.env.STRIPE_REPORTING_KEY?.trim();
+  if (!key) throw new ReportFailure('Live Stripe reporting is not configured.');
+  if (process.env.VERCEL_ENV === 'production' && key.includes('_test_'))
+    throw new ReportFailure('Stripe reporting requires live mode.');
+  const stripe = new Stripe(key, {
+    apiVersion: '2026-03-25.dahlia',
+    appInfo: { name: 'Studio ON reporting' },
+  });
   const charges: Charge[] = [];
   // Stripe's async iterator follows every page. Discard customer and card fields here.
   for await (const c of stripe.charges.list({ limit: 100 })) {
+    if (process.env.VERCEL_ENV === 'production' && !c.livemode)
+      throw new ReportFailure('Stripe reporting requires live mode.');
     if (!c.paid || c.status !== 'succeeded' || !c.captured || !c.amount_captured) continue;
     charges.push({
       id: c.id,
