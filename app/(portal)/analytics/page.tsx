@@ -56,13 +56,13 @@ type FunnelMetric = {
 };
 
 const STEP_LABELS: Record<number, string> = {
-  0: 'Auth',
+  0: 'Sign-in',
   1: 'Plan',
   2: 'Location',
   3: 'Date & Time',
   4: 'Group Size',
   5: 'Add-ons',
-  6: 'Client Info',
+  6: 'Contact details',
   7: 'Review',
 };
 
@@ -154,9 +154,9 @@ function Accounts({ ledger }: { ledger: Ledger | null | undefined }) {
   const completedPayment = ledger ? users.filter(u => verified.has(u.user_id)).length : null;
 
   const funnelMetrics: FunnelMetric[] = [
-    { label: 'Total Signups', count: totalSignups, icon: Users, description: 'Accounts created' },
+    { label: 'Signups', count: totalSignups, icon: Users, description: 'Accounts created' },
     { label: 'Active again', count: returnedUsers, icon: TrendingUp, description: 'Returned after 30s or booked' },
-    { label: 'Checkout created', count: reachedPayment, icon: CreditCard, description: 'Had a Stripe session' },
+    { label: 'Reached checkout', count: reachedPayment, icon: CreditCard, description: 'Started a Stripe payment' },
     { label: 'Paying customers', count: completedPayment, icon: CheckCircle, description: 'At least one fully paid booking' },
   ];
 
@@ -178,9 +178,9 @@ function Accounts({ ledger }: { ledger: Ledger | null | undefined }) {
 
   return (
     <div className="space-y-8 max-w-6xl">
-      <h2 className="font-serif text-2xl">All-time customer accounts</h2>
+      <p className="text-sm text-neutral-600">These totals include all months. Percentages show the share of all accounts.</p>
       {/* Funnel Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 min-[440px]:grid-cols-2 xl:grid-cols-4 gap-4">
         {funnelMetrics.map((metric, i) => {
           const Icon = metric.icon;
           const pct = totalSignups > 0 ? Math.round(((metric.count ?? 0) / totalSignups) * 100) : 0;
@@ -201,13 +201,13 @@ function Accounts({ ledger }: { ledger: Ledger | null | undefined }) {
       </div>
 
       {/* Booking Started card (not in the 4-up grid) */}
-      <div className="bg-white border border-[#e8e6e1] rounded-sm p-5 shadow-[4px_4px_0px_0px_rgba(17,17,17,1)] flex items-center gap-6">
+      <div className="bg-white border border-[#e8e6e1] rounded-sm p-5 shadow-[4px_4px_0px_0px_rgba(17,17,17,1)] flex flex-wrap items-center gap-6">
         <div>
-          <p className="text-xs text-[#777] uppercase tracking-widest font-medium">Signup → Booking</p>
+          <p className="text-xs text-[#777] uppercase tracking-widest font-medium">Accounts that created a booking</p>
           <p className="text-2xl font-bold text-[#111] tabular-nums mt-1">
             {startedBooking} / {totalSignups}
           </p>
-          <p className="text-xs text-[#777] mt-0.5">users who created at least one booking</p>
+          <p className="text-xs text-[#777] mt-0.5">Includes unpaid bookings</p>
         </div>
         <div className="flex-1 bg-[#e8e6e1] rounded-full h-2 max-w-xs">
           <div
@@ -223,7 +223,7 @@ function Accounts({ ledger }: { ledger: Ledger | null | undefined }) {
       {/* User Journey Table */}
       <div className="bg-white border border-[#e8e6e1] rounded-sm shadow-[4px_4px_0px_0px_rgba(17,17,17,1)]">
         <div className="px-6 py-5 border-b border-[#e8e6e1]">
-          <h2 className="font-semibold text-sm text-[#111]">User Journeys</h2>
+          <h2 className="font-semibold text-sm text-[#111]">Customer activity</h2>
           <p className="text-xs text-[#777] mt-0.5">{users.length} accounts · click a row to expand</p>
         </div>
         <div className="overflow-x-auto">
@@ -271,15 +271,15 @@ function Accounts({ ledger }: { ledger: Ledger | null | undefined }) {
                     {isExpanded && (
                       <tr className="border-b border-[#e8e6e1] bg-[#fcfbf9]">
                         <td colSpan={6} className="px-6 py-4">
-                          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-xs">
+                          <div className="grid grid-cols-1 min-[440px]:grid-cols-2 xl:grid-cols-4 gap-4 text-xs">
                             <div>
-                              <p className="text-[#777] uppercase tracking-widest font-medium mb-1">Last Active</p>
+                              <p className="text-[#777] uppercase tracking-widest font-medium mb-1">Last active</p>
                               <p className="text-[#111] font-medium">
                                 {timeAgo(user.last_seen_at)}
                               </p>
                             </div>
                             <div>
-                              <p className="text-[#777] uppercase tracking-widest font-medium mb-1">Max Step Reached</p>
+                              <p className="text-[#777] uppercase tracking-widest font-medium mb-1">Furthest step</p>
                               <p className="text-[#111] font-medium">
                                 {user.max_step_reached !== null
                                   ? `${STEP_LABELS[user.max_step_reached] ?? `Step ${user.max_step_reached}`}`
@@ -319,7 +319,7 @@ function Accounts({ ledger }: { ledger: Ledger | null | undefined }) {
       <div className="bg-white border border-[#e8e6e1] rounded-sm shadow-[4px_4px_0px_0px_rgba(17,17,17,1)]">
         <div className="px-6 py-5 border-b border-[#e8e6e1] flex items-center gap-2">
           <Activity size={16} strokeWidth={1.5} className="text-[#777]" />
-          <h2 className="font-semibold text-sm text-[#111]">Recent Activity</h2>
+          <h2 className="font-semibold text-sm text-[#111]">Recent activity</h2>
           <span className="ml-auto text-xs text-[#777]">Latest 30 events</span>
         </div>
         {events.length === 0 ? (
