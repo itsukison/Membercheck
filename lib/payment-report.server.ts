@@ -1,7 +1,17 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { allRows, reconcile, type Booking, type Charge } from '@/lib/reporting';
 
+// Only these fixed diagnostic strings can be sent to the dashboard. SDK
+// exceptions may include sensitive request data and must stay private.
+class ReportFailure extends Error {}
+export function reportProblem(error: unknown) {
+  const reason = error instanceof ReportFailure ? error.message : 'Could not reconcile booking records.';
+  console.error('Payment report unavailable:', reason);
+  return reason;
+}
+
 async function capturedCharges() {
+  if (!process.env.STRIPE_SECRET_KEY) throw new ReportFailure('Stripe is not configured.');
   const { stripe } = await import('@/lib/stripe');
   const charges: Charge[] = [];
   // Stripe's async iterator follows every page. Discard customer and card fields here.
@@ -15,8 +25,8 @@ async function capturedCharges() {
       created: c.created,
       currency: c.currency,
       disputed: c.disputed,
-      kind: c.metadata.kind,
-      bookingId: c.metadata.booking_id,
+      kind: c.metadata?.kind,
+      bookingId: c.metadata?.booking_id,
     });
   }
   return charges;
@@ -33,8 +43,27 @@ export async function readLedger(db: SupabaseClient) {
         .order('created_at')
         .order('id')
         .range(from, to),
-    ),
-    capturedCharges(),
+    ).catch(() => {
+      throw new ReportFailure('Could not read Supabase payment fields.');
+    }),
+    capturedCharges().catch((error) => {
+      if (error instanceof ReportFailure) throw error;
+      switch (error?.statusCode) {
+        case 401:
+          throw new ReportFailure('Stripe rejected the configured key.');
+        case 403:
+          throw new ReportFailure('Stripe denied access to charges.');
+        case 429:
+          throw new ReportFailure('Stripe is rate limiting requests.');
+        case 400:
+          throw new ReportFailure('Stripe rejected the charge query.');
+      }
+      throw new ReportFailure(
+        error instanceof TypeError
+          ? 'Could not process Stripe charge data.'
+          : 'Could not load Stripe charges.',
+      );
+    }),
   ]);
   const ledger = reconcile(bookings, charges);
   // A key for the wrong Stripe account must not produce a convincing all-zero report.
@@ -42,6 +71,10 @@ export async function readLedger(db: SupabaseClient) {
     bookings.some((b) => b.payment_confirmed && b.stripe_payment_intent_id) &&
     !Object.values(ledger.payments).some((p) => p.day)
   )
-    throw new Error('Could not match Stripe charges.');
+    throw new ReportFailure(
+      charges.length
+        ? 'No Stripe charges matched the booking identifiers.'
+        : 'Stripe returned no captured charges. Check the account and live mode.',
+    );
   return ledger;
 }

@@ -218,7 +218,7 @@ export default function Monthly({
   const [report, setReport] = useState<{
     month: string;
     revision: number;
-    data: MonthlyReport | null;
+    data: (MonthlyReport & { problem?: string }) | null;
   }>();
   useEffect(() => {
     const control = new AbortController();
@@ -280,7 +280,7 @@ export default function Monthly({
       </header>
       {data?.finances === null && (
         <p role="alert" className="text-rose-800 bg-white p-3">
-          Stripe reconciliation unavailable. Payment totals are hidden. Refresh to retry.
+          {data.problem ?? 'Stripe reconciliation unavailable.'} Payment totals are hidden. Refresh to retry.
         </p>
       )}
       {data === null && <p role="alert">Could not load the monthly report. Refresh to retry.</p>}

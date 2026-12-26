@@ -3,7 +3,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { getUserSupabase } from '@/lib/supabase-server';
 import { analyticsAccess } from '@/lib/analytics-access';
 import { canViewBookingFinances } from '@/lib/permissions';
-import { readLedger } from '@/lib/payment-report.server';
+import { readLedger, reportProblem } from '@/lib/payment-report.server';
 import {
   allRows,
   capacity,
@@ -95,12 +95,16 @@ export async function GET(req: NextRequest) {
         : createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
             auth: { persistSession: false, autoRefreshToken: false },
           });
+    let problem: string | undefined;
     const [{ slots, events }, ledger] = await Promise.all([
       readMonth(db, month),
-      readLedger(db).catch(() => null),
+      readLedger(db).catch((error) => {
+        problem = reportProblem(error);
+        return null;
+      }),
     ]);
     const report = monthlyReport(month, slots, events, ledger, access);
-    return NextResponse.json(report, { headers });
+    return NextResponse.json({ ...report, problem: access === 'owner' ? problem : undefined }, { headers });
   } catch {
     return reject(502);
   }
