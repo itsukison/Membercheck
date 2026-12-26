@@ -1,5 +1,6 @@
 'use client';
 import React, { useCallback, useEffect, useState } from 'react';
+import { useLedger } from '@/hooks/useLedger';
 import Link from 'next/link';
 import { ArrowLeft, MessageCircle, MapPin, Clock, Calendar as CalIcon } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
@@ -57,6 +58,8 @@ function statusLabel(s: string) {
 
 function paymentStatusLabel(p: string) {
   switch (p) {
+    case 'unverified': return 'Unverified';
+    case 'cancelled': return 'Paid · cancelled';
     case 'paid': return 'Paid';
     case 'refunded': return 'Refunded';
     case 'partially_refunded': return 'Partially Refunded';
@@ -86,6 +89,8 @@ export default function BookingDetail({ params }: { params: Promise<{ id: string
   const [refundAmount, setRefundAmount] = useState('');
   const [refundReason, setRefundReason] = useState('');
   const [refundCancelBooking, setRefundCancelBooking] = useState(true);
+  const [revision, setRevision] = useState(0);
+  const ledger = useLedger(canViewFinances, revision);
   const [refundBusy, setRefundBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -149,6 +154,7 @@ export default function BookingDetail({ params }: { params: Promise<{ id: string
         setError(payload.error ?? 'Refund failed.');
         return;
       }
+      setRevision(r => r + 1);
       setRefundOpen(false);
       setRefundAmount('');
       setRefundReason('');
@@ -174,7 +180,12 @@ export default function BookingDetail({ params }: { params: Promise<{ id: string
   }
 
   const canEdit = member?.role === 'Leader' || member?.id === b.assigned_member?.id;
-  const refundedCents = b.refund_amount_cents ?? 0;
+  const payment = ledger?.payments[b.id];
+  const verified = !!payment?.day;
+  const paymentState = payment?.outcome ?? b.payment_status;
+  const refundedCents = verified ? payment.refunded : b.refund_amount_cents ?? 0;
+  const capturedCents = verified ? payment.captured : 0;
+  const canRefund = verified && (paymentState === 'paid' || paymentState === 'partially_refunded') && b.status !== 'cancelled';
   const addons = b.booking_addons ?? [];
   const durationMin = (b.plan?.duration_minutes ?? 0) + b.extra_duration_minutes;
   const durationLabel = `${Math.floor(durationMin / 60)}h${durationMin % 60 ? ` ${durationMin % 60}m` : ''}`;
@@ -192,7 +203,7 @@ export default function BookingDetail({ params }: { params: Promise<{ id: string
           <div className="flex flex-wrap items-center gap-2 mb-2">
             <span className="text-[#ff4d94] font-bold tracking-wider uppercase">{b.reference}</span>
             <span className="bg-[#111] text-white text-xs px-2 py-1 font-medium">{statusLabel(b.status)}</span>
-            {b.payment_confirmed && (
+            {(canViewFinances ? verified && paymentState === 'paid' : b.payment_confirmed) && (
               <span className="bg-[#ff4d94] text-white text-xs px-2 py-1 font-medium">Paid</span>
             )}
           </div>
@@ -301,24 +312,26 @@ export default function BookingDetail({ params }: { params: Promise<{ id: string
             <section className="bg-[#fcfbf9] border border-[#111] p-6">
               <div className="flex items-center justify-between mb-4">
                 <h3 className="font-serif text-xl text-[#111]">Payment</h3>
-                <span className={`px-2 py-1 text-xs font-medium ${paymentStatusTone(b.payment_status)}`}>
-                  {paymentStatusLabel(b.payment_status)}
+                <span className={`px-2 py-1 text-xs font-medium ${paymentStatusTone(paymentState)}`}>
+                  {paymentStatusLabel(paymentState)}
                 </span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-[#777] text-sm">Total Charged</span>
-                <span className="text-[#111] font-bold text-xl">${b.total_price}</span>
+                <span className="text-[#777] text-sm">{verified ? 'Captured by Stripe' : 'Listed price'}</span>
+                <span className="text-[#111] font-bold text-xl">${verified ? (capturedCents / 100).toFixed(2) : b.total_price}</span>
               </div>
-              {refundedCents > 0 && (
+              {!verified && <p className="text-sm text-amber-900 mt-2">{ledger === undefined ? 'Checking Stripe…' : 'Payment unverified. Database status only.'}</p>}
+              {payment?.mismatch && verified && <p className="text-sm text-amber-900 mt-2">The database differs. Showing Stripe amounts.</p>}
+              {verified && refundedCents > 0 && (
                 <div className="flex items-center justify-between mt-2">
                   <span className="text-[#777] text-sm">Refunded</span>
                   <span className="text-blue-700 font-medium">-${(refundedCents / 100).toFixed(2)}</span>
                 </div>
               )}
-              <div className="flex items-center justify-between mt-2 pt-2 border-t border-[#e8e6e1]">
-                <span className="text-[#777] text-sm">Net</span>
-                <span className="text-[#111] font-bold">${(b.total_price - refundedCents / 100).toFixed(2)}</span>
-              </div>
+              {verified && <div className="flex items-center justify-between mt-2 pt-2 border-t border-[#e8e6e1]">
+                <span className="text-[#777] text-sm">After refunds</span>
+                <span className="text-[#111] font-bold">${((capturedCents - refundedCents) / 100).toFixed(2)}</span>
+              </div>}
 
               {addons.length > 0 && (
                 <div className="mt-4 pt-4 border-t border-[#e8e6e1] space-y-2">
@@ -348,7 +361,7 @@ export default function BookingDetail({ params }: { params: Promise<{ id: string
             </section>
           )}
 
-          {canViewFinances && b.total_price !== undefined && b.payment_status === 'paid' && b.status !== 'cancelled' && (
+          {canViewFinances && canRefund && (
             <section>
               {!refundOpen ? (
                 <button
@@ -365,7 +378,7 @@ export default function BookingDetail({ params }: { params: Promise<{ id: string
                       type="number"
                       step="0.01"
                       min="0"
-                      placeholder={`Remaining: $${(b.total_price - refundedCents / 100).toFixed(2)}`}
+                      placeholder={`Remaining: $${((capturedCents - refundedCents) / 100).toFixed(2)}`}
                       value={refundAmount}
                       onChange={(e) => setRefundAmount(e.target.value)}
                       className="w-full border border-[#e8e6e1] px-3 py-2 text-sm"
@@ -434,7 +447,7 @@ export default function BookingDetail({ params }: { params: Promise<{ id: string
                   Mark as Completed
                 </button>
               )}
-              {b.status !== 'cancelled' && b.status !== 'completed' && b.payment_status !== 'paid' && (
+              {b.status !== 'cancelled' && b.status !== 'completed' && !b.payment_confirmed && !verified && b.payment_status !== 'paid' && (
                 <button
                   onClick={() => updateStatus('cancelled')}
                   disabled={saving}
@@ -443,7 +456,7 @@ export default function BookingDetail({ params }: { params: Promise<{ id: string
                   Cancel Booking
                 </button>
               )}
-              {b.status !== 'cancelled' && b.status !== 'completed' && b.payment_status === 'paid' && (
+              {b.status !== 'cancelled' && b.status !== 'completed' && (canViewFinances ? canRefund : b.payment_status === 'paid') && (
                 <p className="text-xs text-[#777] text-center">
                   {canViewFinances
                     ? 'To cancel a paid booking, use “Issue Refund” above and select “Also cancel this booking”.'

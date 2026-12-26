@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Users, Briefcase, LayoutDashboard, LogOut, CalendarDays, PanelLeftClose, Menu, X, BarChart2 } from 'lucide-react';
+import { analyticsAccess } from '@/lib/analytics-access';
 import { AuthProvider, useAuth } from '@/lib/AuthContext';
 
 export default function PortalLayout({ children }: { children: React.ReactNode }) {
@@ -24,7 +25,7 @@ function PortalShell({ children }: { children: React.ReactNode }) {
     { name: 'Overview', href: '/overview', icon: CalendarDays },
     { name: 'Bookings', href: '/bookings', icon: Briefcase },
     { name: 'Team Members', href: '/admin/members', icon: Users },
-    ...(member?.canViewFinances ? [{ name: 'Analytics', href: '/analytics', icon: BarChart2 }] : []),
+    ...(analyticsAccess(member) ? [{ name: 'Analytics', href: '/analytics', icon: BarChart2 }] : []),
   ];
 
   if (loading || !member) {

@@ -1,5 +1,7 @@
 'use client';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useLedger } from '@/hooks/useLedger';
+import { allRows, tokyoDay } from '@/lib/reporting';
 import Link from 'next/link';
 import { Search, CalendarDays } from 'lucide-react';
 import { useAuth } from '@/lib/AuthContext';
@@ -48,6 +50,8 @@ function statusClass(s: string) {
 
 function paymentLabel(p: string | null) {
   switch (p) {
+    case 'unverified': return 'Unverified';
+    case 'cancelled': return 'Paid · cancelled';
     case 'paid': return 'Paid';
     case 'refunded': return 'Refunded';
     case 'partially_refunded': return 'Partial Refund';
@@ -70,6 +74,7 @@ function paymentClass(p: string | null) {
 export default function Bookings() {
   const { member } = useAuth();
   const canViewFinances = member?.canViewFinances === true;
+  const ledger = useLedger(canViewFinances);
   const [rows, setRows] = useState<BookingRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -77,45 +82,44 @@ export default function Bookings() {
   const sectionRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const hasAutoScrolled = useRef(false);
 
-  const todayIso = useMemo(() => {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, '0');
-    const d = String(now.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
-  }, []);
+  const todayIso = tokyoDay();
 
   useEffect(() => {
     (async () => {
       hasAutoScrolled.current = false;
       setLoading(true);
       // Hide abandoned payment attempts: they're noise and get cleaned up by sweep_expired_pending_bookings.
-      const { data, error } = await supabase
-        .from(canViewFinances ? 'bookings' : 'staff_bookings')
-        .select(`id, reference, client_name, date, start_minutes, end_minutes, status, payment_status,
-          location:locations(name), assigned_member:members!bookings_assigned_member_id_fkey(name)
-          ${canViewFinances ? ', refund_amount_cents' : ''}`)
-        .neq('status', 'pending_payment')
-        .order('date', { ascending: true })
-        .order('start_minutes', { ascending: true });
-      if (error) {
-        setError(error.message);
-      } else {
-        setRows((data ?? []) as unknown as BookingRow[]);
+      try {
+        const data = await allRows<BookingRow>((a, b) => supabase
+          .from(canViewFinances ? 'bookings' : 'staff_bookings')
+          .select(`id, reference, client_name, date, start_minutes, end_minutes, status, payment_status,
+            location:locations(name), assigned_member:members!bookings_assigned_member_id_fkey(name)
+            ${canViewFinances ? ', refund_amount_cents' : ''}`)
+          .neq('status', 'pending_payment')
+          .order('date', { ascending: true })
+          .order('start_minutes').order('id').range(a, b).returns<BookingRow[]>());
+        setRows(data);
         setError(null);
+      } catch {
+        setError('Could not load all bookings.');
       }
       setLoading(false);
     })();
   }, [canViewFinances]);
 
   const filtered = useMemo(() => {
-    if (!search.trim()) return rows;
+    const reconciled = rows.map((row) => {
+      const payment = ledger?.payments[row.id];
+      if (!payment) return row;
+      return { ...row, payment_status: payment.outcome, refund_amount_cents: payment.day ? payment.refunded : null };
+    });
+    if (!search.trim()) return reconciled;
     const q = search.toLowerCase();
-    return rows.filter((r) =>
+    return reconciled.filter((r) =>
       r.reference.toLowerCase().includes(q) ||
       r.client_name.toLowerCase().includes(q)
     );
-  }, [rows, search]);
+  }, [rows, search, ledger]);
 
   const grouped = useMemo(() => {
     const map = new Map<string, BookingRow[]>();
@@ -163,6 +167,9 @@ export default function Bookings() {
         </div>
       </header>
 
+      {canViewFinances && !ledger && <p role="status" className="text-amber-900 text-sm">
+        {ledger === null ? 'Stripe unavailable. Showing unverified database statuses.' : 'Checking database statuses against Stripe…'}
+      </p>}
       {error && (
         <div className="border border-[#ff4d94] bg-[#ff4d94]/5 text-[#ff4d94] p-4">{error}</div>
       )}

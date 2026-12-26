@@ -83,3 +83,36 @@ npm run build
 ```
 
 Outputs a standalone Next.js build to `.next/`.
+
+## Restricted reporting
+
+The page and `GET /api/admin/analytics` allow only Shion and Itsuki as active
+leaders, by verified Supabase Auth ID. All other members are denied. Shion also
+needs the existing `can_view_booking_finances` check to see the detailed report.
+Only Shion can access individual payments, customer activity and refund controls.
+For Itsuki, a server-only Supabase service client reads fixed report inputs and
+returns monthly aggregates only. Never expose the service key to the browser.
+Both reporting routes (including the Shion-only `GET /api/admin/payments`) require the server-only `STRIPE_SECRET_KEY` for the same Stripe account as
+the customer site, with permission to list charges. No new database migration is
+required. No refund or booking status is changed when opening a report.
+
+- Payment months use Stripe charge creation in Tokyo time. A full or partial refund
+  updates the original month. Amounts are USD before fees or dispute adjustments.
+  Charge and payment intent IDs must agree when both are present. Ambiguous
+  matches, non-USD charges, the studio account and reschedule fees do not count
+  towards fully paid bookings. A failed reconciliation hides payment totals.
+- Shoot months use scheduled dates. Capacity follows the two Tokyo locations,
+  active shifts, half-hour starts, live holds and overlaps used in the booking app.
+  The 30- and 50-minute counts are alternative limits. Past slots cannot be sold.
+- The funnel uses signed-in sessions and ordered steps within one Tokyo calendar
+  month. A later successful retry can complete a session. Direct plan links and
+  resumed bookings can bypass early steps. Choose a later entry point to see them.
+  Missing events cannot distinguish a deliberate exit from an unavailable time.
+- The account summary covers all non-staff signups. Booking totals and distinct
+  paying accounts use different units. Data is read on load or refresh. The
+  finance route currently scans charge history in pages of 100, so monitor
+  latency as the account grows.
+
+Run `node --experimental-strip-types --test tests/reporting.test.mjs` on Node 22.6+
+and `npm run build`. Verify a known partial and full refund using a finance-enabled
+account after release. Check that a non-finance session receives HTTP 403.

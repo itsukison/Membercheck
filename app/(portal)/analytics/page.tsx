@@ -1,5 +1,8 @@
 'use client';
 
+import Monthly from './monthly';
+import { allRows, type Ledger } from '@/lib/reporting';
+import { analyticsAccess } from '@/lib/analytics-access';
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/AuthContext';
@@ -31,15 +34,8 @@ type UserRow = {
   last_seen_at: string;
   total_bookings: number;
   paid_bookings: number;
-  latest_booking_status: string | null;
   max_step_reached: number | null;
   has_payment_attempt: boolean;
-};
-
-type StepRow = {
-  step: number;
-  step_name: string;
-  unique_users: number;
 };
 
 type EventRow = {
@@ -54,7 +50,7 @@ type EventRow = {
 
 type FunnelMetric = {
   label: string;
-  count: number;
+  count: number | null;
   icon: React.ElementType;
   description: string;
 };
@@ -72,10 +68,10 @@ const STEP_LABELS: Record<number, string> = {
 
 function getDropoffStage(user: UserRow): { label: string; color: string } {
   if (user.paid_bookings > 0) return { label: 'Paid', color: 'bg-[#10b981]/10 text-[#10b981]' };
-  if (user.has_payment_attempt) return { label: 'Abandoned at Stripe', color: 'bg-[#f59e0b]/10 text-[#f59e0b]' };
-  if (user.total_bookings > 0) return { label: 'Booked, not paid', color: 'bg-[#3b82f6]/10 text-[#3b82f6]' };
+  if (user.has_payment_attempt) return { label: 'Checkout started', color: 'bg-[#f59e0b]/10 text-[#f59e0b]' };
+  if (user.total_bookings > 0) return { label: 'Booking created', color: 'bg-[#3b82f6]/10 text-[#3b82f6]' };
   if (user.max_step_reached !== null) {
-    return { label: `Stopped at: ${STEP_LABELS[user.max_step_reached] ?? `Step ${user.max_step_reached}`}`, color: 'bg-[#777]/10 text-[#777]' };
+    return { label: `Reached ${STEP_LABELS[user.max_step_reached] ?? `Step ${user.max_step_reached}`}`, color: 'bg-[#777]/10 text-[#777]' };
   }
   const returnedAfterSignup = new Date(user.last_seen_at).getTime() - new Date(user.signed_up_at).getTime() > 30000;
   if (returnedAfterSignup) return { label: 'Signed up, returned', color: 'bg-[#777]/10 text-[#777]' };
@@ -100,17 +96,23 @@ function describeEvent(event: EventRow): string {
 export default function AnalyticsPage() {
   const { member, loading } = useAuth();
   const router = useRouter();
-  const allowed = member?.canViewFinances === true;
+  const allowed = analyticsAccess(member);
   useEffect(() => {
     if (!loading && !allowed) router.replace('/dashboard');
   }, [loading, allowed, router]);
 
-  return allowed ? <Analytics /> : null;
+  return allowed ? (
+    <Monthly key={member?.id}>
+      {allowed === 'owner' && member?.canViewFinances
+        ? (ledger, revision) => <Accounts key={revision} ledger={ledger} />
+        : undefined}
+    </Monthly>
+  ) : null;
 }
 
-function Analytics() {
+function Accounts({ ledger }: { ledger: Ledger | null | undefined }) {
   const [users, setUsers] = useState<UserRow[]>([]);
-  const [steps, setSteps] = useState<StepRow[]>([]);
+  const [page, setPage] = useState(0);
   const [events, setEvents] = useState<EventRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -119,18 +121,15 @@ function Analytics() {
   useEffect(() => {
     (async () => {
       try {
-        const [usersRes, stepsRes, eventsRes] = await Promise.all([
-          supabase.rpc('get_analytics_users'),
-          supabase.rpc('get_step_funnel'),
+        const [accounts, eventsRes] = await Promise.all([
+          allRows<UserRow>((a,b) => supabase.rpc('get_analytics_users')
+            .order('signed_up_at', { ascending: false }).order('user_id').range(a,b)),
           supabase.rpc('get_recent_events', { p_limit: 30 }),
         ]);
 
-        if (usersRes.error) throw new Error(usersRes.error.message);
-        if (stepsRes.error) throw new Error(stepsRes.error.message);
         if (eventsRes.error) throw new Error(eventsRes.error.message);
 
-        setUsers((usersRes.data as UserRow[]) ?? []);
-        setSteps((stepsRes.data as StepRow[]) ?? []);
+        setUsers(accounts);
         setEvents((eventsRes.data as EventRow[]) ?? []);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load analytics');
@@ -148,16 +147,18 @@ function Analytics() {
   ).length;
   const startedBooking = users.filter((u) => u.total_bookings > 0).length;
   const reachedPayment = users.filter((u) => u.has_payment_attempt).length;
-  const completedPayment = users.filter((u) => u.paid_bookings > 0).length;
+  const verified = new Map<string, number>();
+  for (const payment of Object.values(ledger?.payments ?? {})) {
+    if (payment.outcome === 'paid') verified.set(payment.customer, 1 + (verified.get(payment.customer) ?? 0));
+  }
+  const completedPayment = ledger ? users.filter(u => verified.has(u.user_id)).length : null;
 
   const funnelMetrics: FunnelMetric[] = [
     { label: 'Total Signups', count: totalSignups, icon: Users, description: 'Accounts created' },
-    { label: 'Returned', count: returnedUsers, icon: TrendingUp, description: 'Came back after signup' },
-    { label: 'Reached Payment', count: reachedPayment, icon: CreditCard, description: 'Got to Stripe checkout' },
-    { label: 'Completed', count: completedPayment, icon: CheckCircle, description: 'Successfully paid' },
+    { label: 'Active again', count: returnedUsers, icon: TrendingUp, description: 'Returned after 30s or booked' },
+    { label: 'Checkout created', count: reachedPayment, icon: CreditCard, description: 'Had a Stripe session' },
+    { label: 'Paying customers', count: completedPayment, icon: CheckCircle, description: 'At least one fully paid booking' },
   ];
-
-  const maxStepUsers = steps.length > 0 ? Math.max(...steps.map((s) => Number(s.unique_users))) : 0;
 
   if (loading) {
     return (
@@ -177,26 +178,21 @@ function Analytics() {
 
   return (
     <div className="space-y-8 max-w-6xl">
-      {/* Header */}
-      <div>
-        <h1 className="font-serif text-3xl md:text-4xl text-[#111]">Analytics</h1>
-        <p className="text-[#777] text-sm mt-1">Conversion funnel and user activity insights.</p>
-      </div>
-
+      <h2 className="font-serif text-2xl">All-time customer accounts</h2>
       {/* Funnel Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {funnelMetrics.map((metric, i) => {
           const Icon = metric.icon;
-          const pct = totalSignups > 0 ? Math.round((metric.count / totalSignups) * 100) : 0;
+          const pct = totalSignups > 0 ? Math.round(((metric.count ?? 0) / totalSignups) * 100) : 0;
           return (
             <div key={metric.label} className="bg-white border border-[#e8e6e1] rounded-sm p-5 shadow-[4px_4px_0px_0px_rgba(17,17,17,1)]">
               <div className="flex items-start justify-between mb-3">
                 <Icon size={16} strokeWidth={1.5} className="text-[#777] mt-0.5" />
-                {i > 0 && (
+                {i > 0 && metric.count !== null && (
                   <span className="text-xs font-medium text-[#777]">{pct}%</span>
                 )}
               </div>
-              <p className="text-3xl font-bold text-[#111] tabular-nums">{metric.count}</p>
+              <p className="text-3xl font-bold text-[#111] tabular-nums">{metric.count ?? '—'}</p>
               <p className="text-xs font-semibold text-[#111] mt-1">{metric.label}</p>
               <p className="text-xs text-[#777] mt-0.5">{metric.description}</p>
             </div>
@@ -224,50 +220,6 @@ function Analytics() {
         </span>
       </div>
 
-      {/* Step Funnel */}
-      <div className="bg-white border border-[#e8e6e1] rounded-sm shadow-[4px_4px_0px_0px_rgba(17,17,17,1)]">
-        <div className="px-6 py-5 border-b border-[#e8e6e1] flex items-center gap-2">
-          <Activity size={16} strokeWidth={1.5} className="text-[#777]" />
-          <h2 className="font-semibold text-sm text-[#111]">Booking Step Funnel</h2>
-          {steps.length === 0 && (
-            <span className="ml-auto text-xs text-[#777]">No step events yet — tracking begins on next user visit.</span>
-          )}
-        </div>
-        <div className="p-6 space-y-3">
-          {steps.length === 0 ? (
-            Object.entries(STEP_LABELS).map(([step, label]) => (
-              <div key={step} className="flex items-center gap-3">
-                <span className="text-xs text-[#777] w-24 flex-shrink-0">{label}</span>
-                <div className="flex-1 bg-[#e8e6e1] rounded-full h-2">
-                  <div className="bg-[#e8e6e1] h-2 rounded-full w-0" />
-                </div>
-                <span className="text-xs text-[#777] w-6 text-right tabular-nums">—</span>
-              </div>
-            ))
-          ) : (
-            steps.map((s) => {
-              const pct = maxStepUsers > 0 ? (Number(s.unique_users) / maxStepUsers) * 100 : 0;
-              return (
-                <div key={s.step} className="flex items-center gap-3">
-                  <span className="text-xs text-[#777] w-24 flex-shrink-0">
-                    {STEP_LABELS[s.step] ?? s.step_name}
-                  </span>
-                  <div className="flex-1 bg-[#e8e6e1] rounded-full h-2">
-                    <div
-                      className="bg-[#111] h-2 rounded-full transition-all"
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
-                  <span className="text-xs font-medium text-[#111] w-6 text-right tabular-nums">
-                    {s.unique_users}
-                  </span>
-                </div>
-              );
-            })
-          )}
-        </div>
-      </div>
-
       {/* User Journey Table */}
       <div className="bg-white border border-[#e8e6e1] rounded-sm shadow-[4px_4px_0px_0px_rgba(17,17,17,1)]">
         <div className="px-6 py-5 border-b border-[#e8e6e1]">
@@ -287,7 +239,8 @@ function Analytics() {
               </tr>
             </thead>
             <tbody>
-              {users.map((user) => {
+              {users.slice(page * 50, page * 50 + 50).map((account) => {
+                const user = { ...account, paid_bookings: verified.get(account.user_id) ?? 0 };
                 const stage = getDropoffStage(user);
                 const isExpanded = expandedUser === user.user_id;
                 return (
@@ -304,7 +257,7 @@ function Analytics() {
                         {formatDate(user.signed_up_at)}
                       </td>
                       <td className="px-6 py-4 text-[#111] tabular-nums whitespace-nowrap text-xs">
-                        {Number(user.total_bookings)} total · {Number(user.paid_bookings)} paid
+                        {Number(user.total_bookings)} total · {ledger ? user.paid_bookings : '—'} fully paid
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
                         <span className={`px-2 py-1 rounded-full text-xs font-medium ${stage.color}`}>
@@ -334,13 +287,13 @@ function Analytics() {
                               </p>
                             </div>
                             <div>
-                              <p className="text-[#777] uppercase tracking-widest font-medium mb-1">Booking Status</p>
-                              <p className="text-[#111] font-medium capitalize">
-                                {user.latest_booking_status?.replace(/_/g, ' ') ?? 'No bookings'}
+                              <p className="text-[#777] uppercase tracking-widest font-medium mb-1">Other records</p>
+                              <p className="text-[#111] font-medium">
+                                {Number(user.total_bookings) - user.paid_bookings} {ledger ? 'other booking records' : 'unverified records'}
                               </p>
                             </div>
                             <div>
-                              <p className="text-[#777] uppercase tracking-widest font-medium mb-1">Reached Stripe</p>
+                              <p className="text-[#777] uppercase tracking-widest font-medium mb-1">Checkout created</p>
                               <p className="text-[#111] font-medium">
                                 {user.has_payment_attempt ? 'Yes' : 'No'}
                               </p>
@@ -355,6 +308,11 @@ function Analytics() {
             </tbody>
           </table>
         </div>
+        {users.length > 50 && <div className="flex items-center justify-end gap-4 p-4 text-sm">
+          <button className="underline disabled:opacity-30" disabled={!page} onClick={()=>setPage(page-1)}>Previous</button>
+          <span>{page+1} / {Math.ceil(users.length/50)}</span>
+          <button className="underline disabled:opacity-30" disabled={(page+1)*50>=users.length} onClick={()=>setPage(page+1)}>Next</button>
+        </div>}
       </div>
 
       {/* Recent Events Feed */}

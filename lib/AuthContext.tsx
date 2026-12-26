@@ -30,6 +30,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let mounted = true;
+    let sessionId: string | undefined;
 
     const verify = async () => {
       const { data: { session } } = await supabase.auth.getSession();
@@ -43,6 +44,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
 
+      sessionId = session.user.id;
       const { data, error } = await supabase
         .from('members')
         .select('id, name, role, email, status, color')
@@ -60,7 +62,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       const canViewFinances = await canViewBookingFinances(supabase);
-      if (mounted) {
+      if (mounted && sessionId === data.id) {
         setMember({ ...data, canViewFinances } as Member);
         setLoading(false);
       }
@@ -69,7 +71,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     verify();
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session && sessionId && session.user.id !== sessionId) {
+        // Drop the previous account’s report on a cross-tab account switch.
+        sessionId = undefined;
+        setMember(null);
+        window.location.reload();
+        return;
+      }
       if (!session) {
+        sessionId = undefined;
         if (mounted) setMember(null);
         router.replace('/login');
       }
