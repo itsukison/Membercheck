@@ -6,6 +6,9 @@ import { ArrowLeft, ArrowRight, RefreshCw } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { shiftMonth, tokyoDay, type Ledger, type MonthlyReport } from '@/lib/reporting';
 
+import Social from './social';
+import type { SocialReport } from '@/lib/social';
+import './analytics.css';
 import Trends, { type Metric, money, monthLabel } from './trends';
 import Capacity from './capacity';
 import Funnel from './funnel';
@@ -147,6 +150,8 @@ export default function Monthly({
   const current = today.slice(0, 7);
   const [metric, setMetric] = useState<Metric>('paid');
   const [start, setStart] = useState(0);
+  const [socialOpen, setSocialOpen] = useState(false);
+  const social = !!children && socialOpen;
   const [accountsOpen, setAccountsOpen] = useState(false);
   const [revision, setRevision] = useState(0);
   const refresh = () => setRevision((v) => v + 1);
@@ -154,14 +159,14 @@ export default function Monthly({
   const [report, setReport] = useState<{
     month: string;
     revision: number;
-    data: (MonthlyReport & { problem?: string }) | null;
+    data: (MonthlyReport & { problem?: string; social?: SocialReport | null }) | null;
   }>();
   useEffect(() => {
     const control = new AbortController();
     async function fetchReport() {
       const { data } = await supabase.auth.getSession();
       if (!data.session || control.signal.aborted) throw new Error();
-      const res = await fetch('/api/admin/analytics?month=' + encodeURIComponent(month), {
+      const res = await fetch('/api/admin/analytics?month=' + encodeURIComponent(month) + (social ? '&social=1' : ''), {
         signal: control.signal,
         cache: 'no-store',
         headers: { Authorization: 'Bearer ' + data.session.access_token },
@@ -177,7 +182,7 @@ export default function Monthly({
     return () => {
       control.abort();
     };
-  }, [month, revision]);
+  }, [month, revision, social]);
   const data = report?.month === month && report.revision === revision ? report.data : undefined;
   const future = month > current;
   return (
@@ -228,6 +233,15 @@ export default function Monthly({
           </button>
         </div>
       </header>
+      {children && (
+        <div role="group" aria-label="Analytics reports" className="flex gap-5 border-b border-neutral-200">
+          {['Overview', 'Social'].map((item) => (
+            <button key={item} aria-pressed={social === (item === 'Social')}
+              className="py-2 text-sm border-b-2 border-transparent text-neutral-500 aria-pressed:text-black aria-pressed:border-black aria-pressed:font-semibold"
+              onClick={() => setSocialOpen(item === 'Social')}>{item}</button>
+          ))}
+        </div>
+      )}
       {data?.finances === null && (
         <p role="alert" className="text-rose-800 bg-white p-3">
           {data.problem ?? 'Stripe reconciliation unavailable.'} Payment totals are hidden. Refresh to retry.
@@ -239,7 +253,13 @@ export default function Monthly({
           Updating the report…
         </p>
       )}
-      {data && (
+      {social && (
+        <div className="analytics">
+          <Social month={month} report={report?.month === month ? report.data?.social : undefined}
+            loading={!data || data.social === undefined} refresh={refresh} />
+        </div>
+      )}
+      {data && !social && (
         <>
           <div
             className={
@@ -264,7 +284,7 @@ export default function Monthly({
           {!future && <Payments month={month} data={data} select={setMonth} />}
         </>
       )}
-      {children && (
+      {children && !social && (
         <details className={panel} onToggle={(event) => setAccountsOpen(event.currentTarget.open)}>
           <summary className="cursor-pointer font-serif text-2xl">
             Customer accounts <span className="font-sans text-xs text-neutral-600 ml-1">All time</span>

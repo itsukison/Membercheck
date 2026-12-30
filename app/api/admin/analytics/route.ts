@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { getUserSupabase } from '@/lib/supabase-server';
+import { socialReport } from '@/lib/social.server';
 import { analyticsAccess } from '@/lib/analytics-access';
 import { canViewBookingFinances } from '@/lib/permissions';
 import { readLedger, reportProblem } from '@/lib/payment-report.server';
@@ -104,7 +105,10 @@ export async function GET(req: NextRequest) {
       }),
     ]);
     const report = monthlyReport(month, slots, events, ledger, access);
-    return NextResponse.json({ ...report, problem: access === 'owner' ? problem : undefined }, { headers });
+    const social = access === 'owner' && req.nextUrl.searchParams.get('social') === '1'
+      ? await socialReport(month, ledger).catch(() => null)
+      : undefined;
+    return NextResponse.json({ ...report, social, problem: access === 'owner' ? problem : undefined }, { headers });
   } catch {
     return reject(502);
   }
