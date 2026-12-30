@@ -126,10 +126,11 @@ export function requests(comments: Comment[]) {
   ).size;
 }
 export async function readReels(accountId: string, key: string) {
-  const fromDate = new Date(Date.now() - 100 * 86400000).toISOString().slice(0, 10);
+  const fromDate = new Date(Date.now() - 100 * 86400000).toISOString();
   const [posts, metrics] = await Promise.allSettled([
-    pages<Post>('posts', { accountId, fromDate }, key),
-    pages<Reading>('metrics/posts', { accountId, fromDate, include: 'post' }, key),
+    // Publishing accepts a timestamp. Analytics accepts only the calendar date.
+    pages<Post>('posts', { accountId, fromDate, include: 'platformOptions' }, key),
+    pages<Reading>('metrics/posts', { accountId, fromDate: fromDate.slice(0, 10), include: 'post' }, key),
   ]);
   if (posts.status === 'rejected' && metrics.status === 'rejected') throw new Error('Sync failed');
   return {

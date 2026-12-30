@@ -55,8 +55,9 @@ export async function syncSocial() {
       const snapshot = { code, observed_at: r.lastSyncedAt, origin: 'zernio' as const };
       if (typeof r.metrics.views === 'number' && r.metrics.views >= 0)
         totals.push({ ...snapshot, metric: 'views', value: r.metrics.views });
-      if (r.metrics.comments === 0) totals.push({ ...snapshot, metric: 'japan', value: 0 });
-      else if (r.metrics.comments) comments.push({ id: item.id, code });
+      // Pilot comments may arrive before the next analytics refresh. Check them live.
+      if (pilot.size || r.metrics.comments) comments.push({ id: item.id, code });
+      else if (r.metrics.comments === 0) totals.push({ ...snapshot, metric: 'japan', value: 0 });
     }
     if (added.length && (await db.from('social_sources').insert(added)).error)
       throw new Error('Import failed');
@@ -110,7 +111,7 @@ export async function syncSocial() {
     )
       throw new Error('Totals failed');
     status =
-      (partial || failed ? 'Partial sync · ' : 'Synced · ') +
+      (partial || failed || seen < pilot.size ? 'Partial sync · ' : 'Synced · ') +
       seen +
       ' Reels' +
       (failed ? ' · check comment access' : '');

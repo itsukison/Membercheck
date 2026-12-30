@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import { calculateSocial, manualTotals, tokyoMonth } from '../lib/social.ts';
 import { reconcile, summarize } from '../lib/reporting.ts';
-import { pages, reels, requests } from '../lib/social-zernio.ts';
+import { pages, readReels, reels, requests } from '../lib/social-zernio.ts';
 
 test('SQL migration, registration, user isolation, checkout freeze, expiry and permissions', async (t) => {
   const db = new PGlite();
@@ -199,4 +199,22 @@ test('Zernio follows empty pages and rejects incomplete reads', async (t) => {
   });
   assert.deepEqual(await pages('posts', {}, 'sample'), [1]);
   await assert.rejects(() => pages('posts', {}, 'sample'));
+});
+
+test('Zernio publishing needs an instant while metrics needs a day for the same account', async (t) => {
+  const calls = new Map();
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const { pathname, searchParams } = new URL(url);
+    calls.set(pathname, searchParams);
+    return Response.json({ data: [], pagination: { hasMore: false } });
+  });
+  assert.deepEqual(await readReels('main', 'sample'), { partial: false, items: [] });
+  const publishing = calls.get('/v2/posts');
+  const metrics = calls.get('/v2/metrics/posts');
+  const instant = publishing.get('fromDate');
+  assert.equal(new Date(instant).toISOString(), instant);
+  assert.equal(metrics.get('fromDate'), instant.slice(0, 10));
+  assert.equal(publishing.get('include'), 'platformOptions');
+  assert.equal(publishing.get('accountId'), 'main');
+  assert.equal(metrics.get('accountId'), 'main');
 });
