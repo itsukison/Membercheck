@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { SlidersHorizontal, ArrowDown, X } from 'lucide-react';
 import { accounts, labels, ages, tokyoMonth, type Metric, type Row, type SocialReport } from '@/lib/social';
 import { money, monthLabel } from './trends';
@@ -16,16 +16,20 @@ const display = (key: Measure, value: number, available: boolean) =>
 
 function Sources({
   rows,
+  group,
+  setGroup,
   measure,
   available,
   select,
 }: {
   rows: Row[];
+  group: Group;
+  setGroup: (group: Group) => void;
   measure: Measure;
   available: boolean;
   select: (code: string) => void;
 }) {
-  const [group, setGroup] = useState<Group>('account');
+  const [showAll, setShowAll] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const groups = groupSources(rows, group, measure);
   const high = groups[0]?.counts[measure] ?? 0;
@@ -50,7 +54,20 @@ function Sources({
       </div>
       {groups.length ? (
         <>
-          <table className="social-table text-right" aria-label={'Sources ranked by ' + active}>
+          <div className="flex @[840px]:hidden justify-between items-center px-4 gap-2 caption bg-neutral-50">
+            <span>{active} · Highest first</span>
+            <button
+              className="font-medium py-3 text-(--accent)"
+              aria-pressed={showAll}
+              onClick={() => setShowAll(!showAll)}
+            >
+              {showAll ? 'Show less' : 'All metrics'}
+            </button>
+          </div>
+          <table
+            className={'social-table text-right ' + (showAll ? '' : 'social-compact')}
+            aria-label={'Sources ranked by ' + active}
+          >
             <thead>
               <tr>
                 <th className="text-left">
@@ -101,6 +118,7 @@ function Sources({
                       <td
                         key={k}
                         data-label={measures[k][0]}
+                        data-active={k === measure}
                         className={k === measure ? 'font-semibold text-(--accent)' : ''}
                       >
                         {display(k, counts[k], available)}
@@ -310,7 +328,7 @@ function Comparison({ rows, available, month }: { rows: Row[]; available: boolea
               {detail && (
                 <tr className="social-steps">
                   <td colSpan={6}>
-                    <dl className="grid text-left grid-cols-2 @sm:grid-cols-3 @[840px]:grid-cols-6 gap-3">
+                    <dl className="grid text-left grid-cols-2 @[440px]:grid-cols-3 @[840px]:grid-cols-6 gap-3">
                       {[
                         ...stages.map((k) => [labels[k], g.stage.get(k)] as const),
                         ['Site visits', g.visits] as const,
@@ -369,12 +387,14 @@ export default function Social({
   refresh: () => void;
   loading: boolean;
 }) {
+  const results = useRef<HTMLElement>(null);
   const [model, setModel] = useState<'first' | 'last'>('first');
   const [account, setAccount] = useState('');
   const [format, setFormat] = useState('');
   const [code, setCode] = useState('');
   const [filters, setFilters] = useState(false);
-  const [metric, setMetric] = useState<Measure>('paid');
+  const [group, setGroup] = useState<Group>('account');
+  const [metric, setMetric] = useState<(typeof summary)[number]>('paid');
   if (report === null)
     return (
       <p role="alert" className="notice">
@@ -394,10 +414,8 @@ export default function Social({
   const total = totals(all);
   const cards = month > tokyoMonth(new Date().toISOString()) ? (['shoots'] as const) : summary;
   const active = cards.length === 1 ? 'shoots' : measure;
-  const choose = (value: string) => {
-    setCode(value);
-    if (value) setFilters(true);
-  };
+  const basis = active === 'shoots' ? 'shoots' : 'paid';
+
   const reset = () => {
     setAccount('');
     setFormat('');
@@ -467,7 +485,7 @@ export default function Social({
             aria-label="Reel or link"
             className="control min-w-0"
             value={code}
-            onChange={(e) => choose(e.target.value)}
+            onChange={(e) => setCode(e.target.value)}
           >
             <option value="">All Reels and links</option>
             {options.map((r) => (
@@ -493,10 +511,16 @@ export default function Social({
           </button>
         </div>
       )}
-      <section className="panel overflow-hidden" aria-label="Tracked social activity" aria-busy={loading}>
+      <section
+        ref={results}
+        tabIndex={-1}
+        className="panel overflow-hidden scroll-mt-20"
+        aria-label="Tracked social activity"
+        aria-busy={loading}
+      >
         <div
           role="group"
-          aria-label="Rank sources by"
+          aria-label={selected || active === 'shoots' ? 'Social totals' : 'Rank sources by'}
           className={
             'grid gap-px bg-(--line) border-b border-(--line) ' +
             (cards.length > 1 ? 'grid-cols-2 @[660px]:grid-cols-4' : '')
@@ -504,14 +528,8 @@ export default function Social({
         >
           {cards.map((k) => {
             const value = display(k, counts[k], available);
-            return (
-              <button
-                key={k}
-                disabled={value === '—'}
-                aria-pressed={active === k}
-                onClick={() => setMetric(k)}
-                className="bg-white text-left px-3 py-4 @[440px]:px-5 @[760px]:px-6 enabled:hover:bg-neutral-50 aria-pressed:bg-(--accent-soft) aria-pressed:text-(--accent) aria-pressed:shadow-[inset_0_3px_var(--accent)] disabled:opacity-100 disabled:text-(--muted)"
-              >
+            const content = (
+              <>
                 <span className="block text-[13px] @[760px]:text-sm font-medium">{measures[k][0]}</span>
                 <span
                   className={
@@ -524,24 +542,57 @@ export default function Social({
                 <span className="caption block text-xs @[660px]:text-[13px]">
                   {value === '—' ? 'Unavailable' : measures[k][1]}
                 </span>
+              </>
+            );
+            const base = 'bg-white text-left px-3 py-4 @[440px]:px-5 @[760px]:px-6';
+            if (selected || k === 'shoots' || value === '—')
+              return (
+                <div key={k} className={base}>
+                  {content}
+                </div>
+              );
+            return (
+              <button
+                key={k}
+                aria-pressed={active === k}
+                onClick={() => setMetric(k)}
+                className={
+                  base +
+                  ' hover:bg-neutral-50 aria-pressed:bg-(--accent-soft) aria-pressed:text-(--accent) aria-pressed:shadow-[inset_0_3px_var(--accent)]'
+                }
+              >
+                {content}
               </button>
             );
           })}
         </div>
         {selected ? (
-          <LinkResults row={selected} month={month} available={available} clear={() => choose('')} />
+          <LinkResults row={selected} month={month} available={available} clear={() => setCode('')} />
         ) : (
-          <Sources rows={rows} measure={active} available={available} select={choose} />
+          <Sources
+            rows={rows}
+            group={group}
+            setGroup={setGroup}
+            measure={active}
+            available={available}
+            select={(value) => {
+              setCode(value);
+              results.current?.focus({ preventScroll: true });
+              results.current?.scrollIntoView({ block: 'start' });
+            }}
+          />
         )}
         {unknown && !filtered && (
           <details className="border-t border-(--line) px-4 @sm:px-5 py-2 caption">
             <summary>
-              {available && total[active] > 0 && active !== 'visits' ? (
+              {available && total[basis] > 0 ? (
                 <span>
-                  <strong>{display(active, counts[active], available)}</strong> of{' '}
-                  {display(active, total[active], available)}{' '}
-                  {active === 'net' ? 'in revenue' : measures[active][0].toLowerCase()} came through tracked
-                  links. {display(active, unknown.counts[active], available)} had no known source.
+                  <strong>
+                    {number(counts[basis])} of {number(total[basis])}
+                  </strong>{' '}
+                  {measures[basis][0].toLowerCase()} came through tracked links.{' '}
+                  {number(unknown.counts[basis])} ({Math.round((100 * unknown.counts[basis]) / total[basis])}
+                  %) had no known source.
                 </span>
               ) : (
                 'What’s excluded from social totals?'
@@ -551,6 +602,7 @@ export default function Social({
               Bookings without a tracked link may come from other channels or visitors who block tracking. We
               exclude them from social totals.
             </p>
+            <h3 className="font-medium text-neutral-900 mt-3">Unknown source</h3>
             <dl className="grid grid-cols-2 @[660px]:grid-cols-4 gap-4 py-3">
               {(['checkouts', 'paid', 'net', 'shoots'] as const).map((k) => (
                 <div key={k}>

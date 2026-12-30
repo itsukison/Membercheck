@@ -19,7 +19,7 @@ const metrics = Object.keys(labels) as Metric[];
 export const shortName = (r: Row) =>
   ({ ig_main: 'Main IG', ig_sub: 'Travel IG', tt_main: 'Main TikTok', tt_sub: 'Travel TikTok' })[r.account];
 export const live = (r: Row) => !!r.verified_at && (r.route !== 'reel' || !!r.post_id);
-const name = (r: Row) => (r.code === 'unknown' ? 'Unknown source' : accounts[r.account]);
+
 const primary = 'control social-primary';
 const field = 'control w-full min-w-0';
 type Save = (body: Record<string, unknown>) => Promise<void>;
@@ -38,7 +38,7 @@ function LinkEditor({ r, save }: { r: Row; save: Save }) {
         <div className="min-w-0">
           <h2 className="wrap-anywhere">{r.title}</h2>
           <p className="caption">
-            {name(r)} · {r.route === 'dm' ? 'Shared DM' : reel ? 'Reel' : 'Profile link'}
+            {accounts[r.account]} · {r.route === 'dm' ? 'Shared DM' : reel ? 'Reel' : 'Profile link'}
           </p>
         </div>
         {reel && (
@@ -233,6 +233,7 @@ export default function TrackingLinks({
         setCreate('');
         setCode(result.code);
       }
+      setError(body.action === 'sync' && !result.status?.startsWith('Synced'));
       setMessage(result.status || 'Link created');
       refresh();
     } catch {
@@ -256,7 +257,7 @@ export default function TrackingLinks({
             <h2>Tracking links</h2>
             <p className="caption">
               {report.configured ? (report.sync?.status ?? 'Ready to sync') : 'Zernio not connected'}{' '}
-              {report.sync && ' · ' + date(report.sync.attempted_at) + ' JST'}
+              {report.configured && report.sync && ' · ' + date(report.sync.attempted_at) + ' JST'}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -269,7 +270,7 @@ export default function TrackingLinks({
               Sync
             </button>
             <button
-              className={primary}
+              className={create ? 'control' : primary}
               aria-expanded={!!create}
               onClick={() => {
                 setCreate(create ? '' : 'reel');
@@ -355,7 +356,6 @@ export default function TrackingLinks({
             onChange={(e) => {
               setCode(e.target.value);
               setCreate('');
-
               setMessage('');
             }}
           >
@@ -371,7 +371,14 @@ export default function TrackingLinks({
               ? busy === 'sync'
                 ? 'Syncing Reels…'
                 : 'Saving…'
-              : message || 'Shared messages and profile links track the account only.'}
+              : message ||
+                (selected?.route === 'reel'
+                  ? !selected.post_id
+                    ? 'Add the Zernio post ID to finish setup.'
+                    : !selected.verified_at
+                      ? 'Check the booking link in the reply before marking it verified.'
+                      : 'Link verified.'
+                  : 'Shared messages and profile links track the account only.')}
           </p>
         </div>
       </section>

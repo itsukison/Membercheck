@@ -198,12 +198,14 @@
     background: #fafafa;
     color: var(--muted);
   }
-  .analytics .social-table :is(th, td):first-child {
-    width: 32%;
-    padding-left: 20px;
-  }
-  .analytics .social-table :is(th, td):last-child {
-    padding-right: 20px;
+  @container (width >= 840px) {
+    .analytics .social-table :is(th, td):first-child {
+      width: 32%;
+      padding-left: 20px;
+    }
+    .analytics .social-table :is(th, td):last-child {
+      padding-right: 20px;
+    }
   }
   .analytics .social-table th[aria-sort] {
     color: var(--accent);
@@ -235,11 +237,26 @@
       width: auto;
       font-size: 14px;
     }
-    .analytics .social-table tr td:nth-child(n) {
+    .analytics .social-table tbody tr td {
       padding: 0;
       overflow-wrap: anywhere;
     }
-    .analytics .social-table td[data-label]::before {
+    .analytics .social-table.social-compact tr {
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 16px;
+    }
+    .analytics .social-table.social-compact td:first-child {
+      grid-column: 1;
+      font-size: 13px;
+    }
+    .analytics .social-compact td[data-active='false'] {
+      display: none;
+    }
+    .analytics .social-compact td[data-active='true'] {
+      text-align: right;
+    }
+    .analytics .social-table:not(.social-compact) td[data-label]::before {
       content: attr(data-label);
       display: block;
       font-size: 12px;

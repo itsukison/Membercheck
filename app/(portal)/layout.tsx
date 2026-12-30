@@ -146,6 +146,7 @@ function PortalShell({ children }: { children: React.ReactNode }) {
 
         {/* Grid Background */}
         <div 
+          hidden={pathname === '/analytics'}
           className="absolute inset-0 pointer-events-none z-0" 
           style={{ 
             backgroundImage: 'linear-gradient(#e8e6e1 1px, transparent 1px), linear-gradient(90deg, #e8e6e1 1px, transparent 1px)', 

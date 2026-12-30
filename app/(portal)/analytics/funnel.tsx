@@ -1,3 +1,4 @@
+import { ArrowDownRight } from 'lucide-react';
 import { stages } from '@/lib/reporting';
 
 const percent = (part: number, base: number) =>
@@ -12,8 +13,6 @@ export default function Funnel({
   start: number;
   setStart: (start: number) => void;
 }) {
-  const row =
-    'grid grid-cols-[1fr_3.25rem_5.25rem] @[410px]:grid-cols-[6.5rem_1fr_4rem_6.5rem] gap-x-1 items-center';
   const counts = paths[start];
   const first = counts[0];
   const last = counts[counts.length - 1];
@@ -21,108 +20,102 @@ export default function Funnel({
   const losses = counts.slice(1).map((next, i) => counts[i] - next);
   const biggest = Math.max(...losses);
   const worst = losses.indexOf(biggest);
+  const row = 'grid grid-cols-[1fr_auto_6rem] @[450px]:grid-cols-[6rem_1fr_4rem_6.5rem] items-center gap-x-2';
   return (
-    <section className="bg-white border border-[#dfdfd9] rounded-sm shadow-[2px_2px_0_#1111] @container">
-      <div className="flex flex-wrap gap-3 justify-between items-center border-b border-neutral-200 p-4 sm:px-6">
-        <h2 className="font-serif text-2xl">Booking steps</h2>
-        <label className="flex items-center gap-2 text-xs text-neutral-600">
+    <section className="panel @container">
+      <div className="panel-heading">
+        <h2>Booking steps</h2>
+        <label className="flex items-center gap-2 caption">
           Start at
-          <select
-            className="text-sm text-neutral-900 border border-neutral-300 rounded-sm p-2 bg-white"
-            value={start}
-            onChange={(e) => setStart(Number(e.target.value))}
-          >
-            {stages.slice(0, 3).map((name, i) => (
-              <option key={name} value={i}>
-                {name}
+          <select className="control" value={start} onChange={(e) => setStart(Number(e.target.value))}>
+            {stages.slice(0, 3).map((step, i) => (
+              <option key={step} value={i}>
+                {step}
               </option>
             ))}
           </select>
         </label>
       </div>
       {first ? (
-        <div className="grid @[760px]:grid-cols-[minmax(230px,30%)_1fr] gap-6 @[950px]:gap-10 p-4 sm:p-6">
-          <div aria-live="polite" className="flex flex-col gap-5">
+        <div className="p-4 @sm:p-5">
+          <div aria-live="polite" className="grid gap-4 @[530px]:grid-cols-[2fr_3fr] items-center mb-5">
             <div>
-              <div className="text-sm font-medium">{verified ? 'Paid in full' : 'Reached checkout'}</div>
-              <p className="text-[2.5rem] leading-tight font-semibold tracking-tight text-[#105947] my-1">
-                {percent(last, first)}
-              </p>
-              <p className="text-sm text-neutral-600">
-                {last} of {first} signed-in sessions followed this path from {stages[start]}.
+              <div className="number">{percent(last, first)}</div>
+              <p className="caption mt-1">
+                {last} of {first} signed-in sessions {verified ? 'led to a full payment' : 'reached checkout'}
+                .
               </p>
             </div>
             {biggest > 0 && (
-              <div className="border-l-[3px] border-[#cc612c] pl-3">
-                <p className="text-xs font-semibold text-[#9c431a] mb-1">Biggest drop-off</p>
-                <p className="font-semibold text-sm">
-                  {stages[start + worst]} → {stages[start + worst + 1]}
+              <div className="notice">
+                <p className="flex gap-1 items-center font-semibold">
+                  <ArrowDownRight size={16} /> Biggest drop-off
                 </p>
-                <p className="text-sm text-neutral-700 mt-1">
-                  {biggest} of {counts[worst]} sessions ({Math.round((100 * biggest) / counts[worst])}%)
-                  didn’t reach the next step.
+                <p className="mt-1">
+                  {biggest} of {counts[worst]} sessions went as far as{' '}
+                  <strong>{stages[start + worst]}</strong> but didn’t reach{' '}
+                  <strong>{stages[start + worst + 1]}</strong>.
                 </p>
               </div>
             )}
-            <details className="text-xs leading-relaxed text-neutral-600">
-              <summary className="cursor-pointer font-medium text-neutral-800">
-                How sessions are counted
-              </summary>
-              <p className="mt-2">
-                Each signed-in session counts once if it follows the steps in order within this month.
-                Changing the start includes visits that skipped earlier steps. A missing event or a new month
-                can look like a drop-off.
-              </p>
-              <p className="mt-2">
-                Checkout means payment started. Fully paid requires a matching booking that remains paid.
-                Other paths can still lead to paid bookings, so this total can differ from the monthly chart.
-              </p>
-            </details>
           </div>
-          <div className="min-w-0 @container">
-            <div className="space-y-3 @[410px]:space-y-0 tabular-nums text-sm">
-              <div className={row + ' text-neutral-600 text-xs @[410px]:pb-2'}>
-                <span className="@[410px]:col-span-2">Step</span>
-                <span className="text-right">Sessions</span>
-                <span className="text-right">Lost here</span>
+          <div className={row + ' caption pb-2 border-b border-(--line)'}>
+            <span className="@[450px]:col-span-2">Step</span>
+            <span className="text-right">Sessions</span>
+            <span className="text-right">Stopped here</span>
+          </div>
+          {counts.map((count, i) => {
+            const lost = losses[i];
+            const highlight = biggest > 0 && i === worst;
+            return (
+              <div key={i} className={row + ' text-[13px] py-2'}>
+                <span>{stages[start + i]}</span>
+                <div
+                  aria-hidden
+                  className="bg-neutral-100 h-2 rounded-sm mt-1 col-span-full row-start-2 @[450px]:col-auto @[450px]:row-auto @[450px]:mt-0 @[450px]:h-2.5"
+                >
+                  <div
+                    className="h-full rounded-sm bg-(--accent)"
+                    style={{ width: (count / first) * 100 + '%' }}
+                  />
+                </div>
+                <span className="font-medium text-right">{count}</span>
+                <span
+                  className={
+                    'text-right ' + (highlight ? 'text-(--warning) font-semibold' : 'text-(--muted)')
+                  }
+                >
+                  {lost !== undefined && count ? (
+                    <>
+                      {lost} ({Math.round((100 * lost) / count)}%)
+                    </>
+                  ) : (
+                    '—'
+                  )}
+                </span>
               </div>
-              {counts.map((count, i) => {
-                const lost = losses[i];
-                const highlight = biggest > 0 && i === worst;
-                return (
-                  <div key={i} className={row + ' ' + (highlight ? 'text-[#9c431a] font-semibold' : '')}>
-                    <span className="@[410px]:py-1.5">{stages[start + i]}</span>
-                    <div
-                      className="bg-neutral-100 rounded-xs h-2 mt-1 col-span-full row-start-2 @[410px]:col-auto @[410px]:row-auto @[410px]:h-3.5 @[410px]:mt-0 overflow-hidden"
-                      aria-hidden
-                    >
-                      <div
-                        className={'h-full rounded-xs ' + (highlight ? 'bg-[#cd632f]' : 'bg-[#267966]')}
-                        style={{ width: (count / first) * 100 + '%' }}
-                      />
-                    </div>
-                    <span className="text-right font-medium">{count}</span>
-                    <span className={'text-right ' + (highlight ? '' : 'text-neutral-600')}>
-                      {lost !== undefined && count ? (
-                        <>
-                          {lost} <span className="text-xs">({Math.round((lost / count) * 100)}%)</span>
-                        </>
-                      ) : (
-                        '—'
-                      )}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-            <p className="mt-3 text-xs text-neutral-600">
-              “Lost here” counts sessions that reached this step but didn’t continue to the next one.
+            );
+          })}
+          <details className="border-t border-(--line) mt-2 pt-2 -mb-2 caption">
+            <summary>How we count sessions</summary>
+            <p>
+              Each signed-in visit counts once. We follow the steps in order within one Tokyo calendar month.
+              Choose a later start to include people who skipped earlier steps.
             </p>
-          </div>
+            <p className="mt-2">
+              “Stopped here” means we didn’t see the next step. Missing events or a new month can also cause a
+              drop-off. The percentage uses the sessions at that step.
+            </p>
+            <p className="my-2">
+              Checkout starts when a customer tries to pay. We count a payment only if the booking is still
+              fully paid. People can book through other paths, so this count may differ from total paid
+              bookings.
+            </p>
+          </details>
         </div>
       ) : (
-        <p className="p-6 text-sm">
-          No signed-in sessions reached {stages[start]} this month. Try another starting step.
+        <p className="p-5 caption">
+          No signed-in sessions reached {stages[start]} this month. Try a different starting step.
         </p>
       )}
     </section>

@@ -1,11 +1,14 @@
 'use client';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { ChevronDown, Check, CalendarDays, ChevronLeft, ChevronRight, MapPin, Repeat, X } from 'lucide-react';
+import { ChevronDown, Check, CalendarDays, ChevronLeft, ChevronRight, Repeat, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { CustomSelect } from '@/components/ui/custom-select';
 import { CustomMultiSelect } from '@/components/ui/custom-multi-select';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/lib/AuthContext';
+import { layoutDay, type CalendarEvent as Event } from './calendar-layout';
+import { DayHeading, ScheduleBlock, ScheduleDetails } from './schedule';
+import './calendar.css';
 
 type Member = {
   id: string;
@@ -15,37 +18,6 @@ type Member = {
 
 type Location = { id: string; name: string };
 
-type Event = {
-  id: string;
-  memberId: string;
-  date: string;
-  start: number; // minutes from midnight
-  end: number;   // minutes from midnight
-  title: string;
-  type: 'availability' | 'booking';
-  locationIds: string[];
-  locationNames: string[];
-  column?: number;
-  totalColumns?: number;
-  clientName?: string;
-  reference?: string;
-};
-
-// Fixed palette — color hex → CSS classes
-const PALETTE_MAP: Record<string, { bg: string; border: string; text: string; solidBg: string }> = {
-  '#ff4d94': { bg: 'bg-[#ff4d94]/10', border: 'border-[#ff4d94]', text: 'text-[#ff4d94]',   solidBg: 'bg-[#ff4d94]' },
-  '#3b82f6': { bg: 'bg-blue-500/10',   border: 'border-blue-500',   text: 'text-blue-700',    solidBg: 'bg-blue-500'   },
-  '#10b981': { bg: 'bg-emerald-500/10',border: 'border-emerald-500',text: 'text-emerald-700', solidBg: 'bg-emerald-500'},
-  '#f59e0b': { bg: 'bg-amber-500/10',  border: 'border-amber-500',  text: 'text-amber-700',   solidBg: 'bg-amber-500'  },
-  '#8b5cf6': { bg: 'bg-violet-500/10', border: 'border-violet-500', text: 'text-violet-700',  solidBg: 'bg-violet-500' },
-};
-const PALETTE_COLORS = Object.keys(PALETTE_MAP);
-
-function paletteFor(color: string) {
-  return PALETTE_MAP[color] ?? PALETTE_MAP['#3b82f6'];
-}
-
-const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const START_MINUTE = 9 * 60;   // 540  — 09:00
 const END_MINUTE   = 23 * 60;  // 1380 — 23:00
 const HOURS = Array.from({ length: END_MINUTE / 60 - START_MINUTE / 60 + 1 }, (_, i) => i + START_MINUTE / 60);
@@ -109,7 +81,7 @@ export default function Overview() {
   const { member: currentMember } = useAuth();
   const [currentDate,   setCurrentDate]   = useState(new Date());
   const [calendarMonth, setCalendarMonth] = useState(new Date());
-  const [selectedMembers, setSelectedMembers] = useState<string[]>([]);
+  const [selectedMembers, setSelectedMembers] = useState<string[] | null>(null);
 
   const [members,   setMembers]   = useState<Member[]>([]);
   const [locations, setLocations] = useState<Location[]>([]);
@@ -146,6 +118,7 @@ export default function Overview() {
   const [modalError,  setModalError]  = useState<string | null>(null);
   const [modalSaving, setModalSaving] = useState(false);
 
+  const [details, setDetails] = useState<{ day: Date; bookingId?: string } | null>(null);
   const [resizing, setResizing] = useState<{ eventId: string; startY: number; originalEnd: number } | null>(null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; eventId: string } | null>(null);
 
@@ -166,7 +139,6 @@ export default function Overview() {
     const freshLocations = (lData ?? []) as Location[];
 
     setMembers(freshMembers);
-    setSelectedMembers((prev) => prev.length === 0 ? freshMembers.map((m: Member) => m.id) : prev);
     setLocations(freshLocations);
 
     const week      = getWeekDays(currentDate);
@@ -181,13 +153,14 @@ export default function Overview() {
         .lte('date', endDate),
       supabase
         .from('staff_bookings')
-        .select('id, reference, assigned_member_id, date, start_minutes, end_minutes, location_id, client_name, status')
+        .select('id, reference, assigned_member_id, date, start_minutes, end_minutes, location_id, status')
         .gte('date', startDate)
         .lte('date', endDate)
         .in('status', ['pending_confirmation', 'confirmed', 'pending_reschedule_confirmation']),
     ]);
 
     if (availRes.error || bookRes.error) {
+      setEvents([]);
       setError(availRes.error?.message ?? bookRes.error?.message ?? 'Failed to load.');
       setLoading(false);
       return;
@@ -204,7 +177,7 @@ export default function Overview() {
       return {
         id: row.id, memberId: row.member_id, date: row.date,
         start: row.start_minutes, end: row.end_minutes,
-        title: 'Available', type: 'availability' as const,
+        type: 'availability' as const,
         locationIds: locIds,
         locationNames: locIds.map((id) => locMap.get(id) ?? '').filter(Boolean),
       };
@@ -214,18 +187,17 @@ export default function Overview() {
       .filter((b: { assigned_member_id: string | null }) => b.assigned_member_id !== null)
       .map((b: {
         id: string; reference: string; assigned_member_id: string; date: string;
-        start_minutes: number; end_minutes: number; location_id: string; client_name: string;
+        start_minutes: number; end_minutes: number; location_id: string; status: string;
       }) => ({
         id: `booking-${b.id}`,
         memberId: b.assigned_member_id,
         date: b.date,
         start: b.start_minutes,
         end: b.end_minutes,
-        title: `Booking: ${b.reference}`,
+        status: b.status,
         type: 'booking' as const,
         locationIds: [b.location_id],
         locationNames: [locMap.get(b.location_id) ?? ''],
-        clientName: b.client_name,
         reference: b.reference,
       }));
 
@@ -278,43 +250,18 @@ export default function Overview() {
     return () => { window.removeEventListener('mousemove', handleMouseMove); window.removeEventListener('mouseup', handleMouseUp); };
   }, [resizing, events, currentMember, loadEventsForWeek]);
 
-  const toggleMember = (id: string) =>
-    setSelectedMembers((prev) => prev.includes(id) ? prev.filter((m) => m !== id) : [...prev, id]);
-
-  const getProcessedEvents = (dateStr: string) => {
-    const dayEvents = events.filter((e) => e.date === dateStr && selectedMembers.includes(e.memberId));
-    const availOnly = dayEvents.filter((e) => e.type === 'availability');
-    const bookOnly  = dayEvents.filter((e) => e.type === 'booking');
-
-    // Column-place only availability events
-    const sorted  = [...availOnly].sort((a, b) => a.start - b.start);
-    const columns: Event[][] = [];
-    sorted.forEach((event) => {
-      let placed = false;
-      for (let i = 0; i < columns.length; i++) {
-        if (!columns[i].some((e) => e.start < event.end && e.end > event.start)) {
-          columns[i].push(event); event.column = i; placed = true; break;
-        }
-      }
-      if (!placed) { event.column = columns.length; columns.push([event]); }
-    });
-    const totalAvailCols = columns.length;
-    sorted.forEach((e) => { e.totalColumns = totalAvailCols || 1; });
-
-    // Booking events inherit the column of the matching availability from the same member
-    bookOnly.forEach((event) => {
-      const matchingAvail = sorted.find(
-        (av) => av.memberId === event.memberId && av.start <= event.start && av.end >= event.end
-      );
-      event.column       = matchingAvail?.column       ?? 0;
-      event.totalColumns = (matchingAvail?.totalColumns ?? totalAvailCols) || 1;
-    });
-
-    return [...sorted, ...bookOnly];
+  const visibleMembers = members.filter(m => !selectedMembers || selectedMembers.includes(m.id));
+  const toggleMember = (id: string) => {
+    const ids = visibleMembers.map(m => m.id);
+    const next = ids.includes(id) ? ids.filter(m => m !== id) : [...ids, id];
+    setSelectedMembers(next.length === members.length ? null : next);
   };
 
-  const fmtMin = (m: number) =>
-    `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  const days = weekDays.map(day => {
+    const date = formatDate(day);
+    const visible = events.filter(e => e.date === date && visibleMembers.some(m => m.id === e.memberId));
+    return { day, visible, blocks: layoutDay(visible) };
+  });
 
   const handleSlotClick = (date: Date, hourInt: number) => {
     if (!currentMember) return;
@@ -333,7 +280,10 @@ export default function Overview() {
   };
 
   const handleEventClick = (event: Event, date: Date) => {
-    if (event.type === 'booking') return;
+    if (event.type === 'booking') {
+      setDetails({ day: date, bookingId: event.id });
+      return;
+    }
     setModalError(null);
     setModalState({
       isOpen: true,
@@ -449,15 +399,17 @@ export default function Overview() {
 
   const handleDragOver = (e: React.DragEvent) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; };
 
+  const detailDay = details && days.find(d => isSameDay(d.day, details.day));
+
   return (
-    <div className="max-w-7xl mx-auto space-y-6 md:space-y-8">
-      <header className="flex flex-col md:flex-row md:justify-between md:items-end gap-4">
+    <div className="max-w-7xl mx-auto [contain:inline-size] space-y-6 md:space-y-8">
+      <header className="flex flex-wrap justify-between items-end gap-4">
         <div>
           <h1 className="font-serif text-3xl md:text-4xl text-[#111] leading-tight">Team Overview</h1>
-          <p className="text-[#777] mt-2">Click empty cells to add your availability. Drag or resize your own blocks.</p>
+          <p className="text-[#777] mt-2">Select a day for details or an empty hour to add a shift.</p>
         </div>
 
-        <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 w-full md:w-auto">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap gap-3 sm:gap-4 w-full lg:w-auto">
           {/* Date picker */}
           <div className="relative" ref={calendarRef}>
             <button
@@ -509,18 +461,18 @@ export default function Overview() {
           <div className="relative" ref={memberDropdownRef}>
             <button
               onClick={() => setIsMemberDropdownOpen(!isMemberDropdownOpen)}
-              className="flex items-center justify-between w-full sm:w-64 px-4 py-2 bg-white border border-[#111] shadow-[4px_4px_0px_0px_rgba(17,17,17,1)] hover:bg-[#fcfbf9] transition-colors"
+              className="flex items-center justify-between w-full sm:w-56 px-4 py-2 bg-white border border-[#111] shadow-[4px_4px_0px_0px_rgba(17,17,17,1)] hover:bg-[#fcfbf9] transition-colors"
             >
               <span className="font-medium text-[#111]">
-                {selectedMembers.length === members.length ? 'All Members' : `${selectedMembers.length} Selected`}
+                {visibleMembers.length === members.length ? 'All Members' : `${visibleMembers.length} Selected`}
               </span>
               <ChevronDown size={16} className="text-[#111]" />
             </button>
             {isMemberDropdownOpen && (
-              <div className="absolute top-full right-0 mt-2 w-full sm:w-64 bg-white border border-[#111] shadow-[4px_4px_0px_0px_rgba(17,17,17,1)] z-50 py-2">
+              <div className="absolute top-full right-0 mt-2 w-full sm:w-56 bg-white border border-[#111] shadow-[4px_4px_0px_0px_rgba(17,17,17,1)] z-50 py-2">
                 <div className="px-3 pb-2 mb-2 border-b border-[#e8e6e1] text-xs font-medium text-[#777] uppercase tracking-wider">Filter by Member</div>
                 {members.map((m) => {
-                  const isSelected = selectedMembers.includes(m.id);
+                  const isSelected = visibleMembers.includes(m);
                   return (
                     <button key={m.id} onClick={() => toggleMember(m.id)} className="w-full flex items-center space-x-3 px-4 py-2 hover:bg-[#fcfbf9] transition-colors text-left">
                       <div className={`w-4 h-4 border flex items-center justify-center shrink-0 transition-colors ${isSelected ? 'bg-[#111] border-[#111]' : 'border-[#111] bg-white'}`}>
@@ -547,131 +499,87 @@ export default function Overview() {
             <div className="text-[#777] font-medium">Loading…</div>
           </div>
         )}
-        <div className="overflow-x-auto">
-          <div className="min-w-[900px] flex">
-            {/* Time gutter */}
-            <div className="w-20 border-r border-[#111] bg-[#fcfbf9] shrink-0">
-              <div className="h-12 border-b border-[#111]" />
-              {HOURS.map((hour) => (
-                <div key={hour} className="h-[60px] border-b border-[#e8e6e1] relative">
-                  <span className="absolute -top-2.5 right-2 text-xs text-[#777] bg-[#fcfbf9] px-1">
-                    {String(hour).padStart(2, '0')}:00
-                  </span>
-                </div>
-              ))}
-            </div>
-
-            {/* Day columns */}
-            <div className="flex-1 flex">
-              {weekDays.map((dayDate, index) => {
-                const dateStr  = formatDate(dayDate);
-                const dayEvents = getProcessedEvents(dateStr);
-                const isToday  = isSameDay(dayDate, new Date());
-
-                return (
-                  <div key={dateStr} className="flex-1 border-r border-[#e8e6e1] last:border-r-0 relative min-w-[120px]">
-                    <div className={`h-12 border-b border-[#111] flex flex-col items-center justify-center ${isToday ? 'bg-[#111] text-white' : 'bg-[#fcfbf9] text-[#111]'}`}>
-                      <span className="text-xs font-medium uppercase tracking-wider">{DAYS[index]}</span>
-                      <span className="text-sm font-bold">{dayDate.getDate()}</span>
-                    </div>
-
-                    {/* Drop zones — one per hour row */}
-                    <div className="absolute inset-0 top-12 bottom-0 flex flex-col z-0">
-                      {HOURS.map((hour) => (
-                        <div
-                          key={hour}
-                          className="flex-1 border-b border-[#e8e6e1] hover:bg-[#111]/5 cursor-pointer transition-colors"
-                          onClick={() => handleSlotClick(dayDate, hour)}
-                          onDragOver={handleDragOver}
-                          onDrop={(e) => handleDrop(e, dayDate, hour)}
-                        />
-                      ))}
-                    </div>
-
-                    {/* Events layer */}
-                    <div className="absolute inset-0 top-12 bottom-0 pointer-events-none z-10">
-                      {dayEvents.map((event) => {
-                        const m = members.find((x) => x.id === event.memberId);
-                        if (!m) return null;
-                        const palette    = paletteFor(m.color);
-                        const top        = event.start - START_MINUTE; // px = minutes offset
-                        const height     = event.end - event.start;
-                        const width      = 100 / (event.totalColumns || 1);
-                        const left       = (event.column || 0) * width;
-                        const isBooking  = event.type === 'booking';
-                        const isOwn      = event.memberId === currentMember?.id && !isBooking;
-
-                        return (
-                          <div
-                            key={event.id}
-                            draggable={isOwn && !resizing}
-                            onDragStart={(e) => handleDragStart(e, event.id)}
-                            onClick={(e) => { e.stopPropagation(); handleEventClick(event, dayDate); }}
-                            onContextMenu={(e) => {
-                              e.preventDefault(); e.stopPropagation();
-                              if (isOwn) setContextMenu({ x: e.clientX, y: e.clientY, eventId: event.id });
-                            }}
-                            className={`absolute p-1.5 border-l-4 overflow-hidden transition-shadow pointer-events-auto
-                              ${isOwn && !resizing ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'}
-                              ${isBooking ? `${palette.solidBg} hover:z-30 hover:shadow-md` : `${palette.bg} hover:z-20 hover:shadow-md`}
-                              ${palette.border}
-                            `}
-                            style={{
-                              top: `${top}px`,
-                              height: `${height}px`,
-                              left: `${left}%`,
-                              marginLeft: event.column && event.column > 0 ? '2px' : '0',
-                              width: event.column && event.column > 0 ? `calc(${width}% - 2px)` : `${width}%`,
-                              zIndex: isBooking ? 20 : 10,
-                            }}
-                            title={`${m.name}: ${event.title} (${fmtMin(event.start)} - ${fmtMin(event.end)})`}
-                          >
-                            <div className={`text-[10px] font-bold uppercase tracking-wider mb-0.5 ${isBooking ? 'text-white' : palette.text}`}>
-                              {m.name.split(' ')[0]}
-                            </div>
-                            <div className={`text-xs font-medium leading-tight ${isBooking ? 'text-white' : palette.text}`}>
-                              {event.title}
-                            </div>
-                            {event.locationNames.length > 0 && (
-                              <div className={`text-[10px] mt-1 opacity-90 flex items-center space-x-1 ${isBooking ? 'text-white' : palette.text}`}>
-                                <MapPin size={10} className="shrink-0" />
-                                <span className="truncate">{event.locationNames.join(', ')}</span>
-                              </div>
-                            )}
-                            {isOwn && (
-                              <div
-                                className="absolute bottom-0 left-0 right-0 h-2 cursor-ns-resize hover:bg-black/20 z-30"
-                                onMouseDown={(e) => {
-                                  e.stopPropagation(); e.preventDefault();
-                                  setResizing({ eventId: event.id, startY: e.clientY, originalEnd: event.end });
-                                }}
-                              />
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+        <div className="week-grid" style={{
+          gridTemplateColumns: `54px ${days.map(({ blocks }) => {
+            const lanes = Math.max(1, ...blocks.map(block => block.columns));
+            return `minmax(${Math.max(82, lanes * 70)}px, 1fr)`;
+          }).join(' ')}`
+        }}>
+          <div className="time-axis">
+            <div className="day-heading">Time</div>
+            {HOURS.map(hour => (
+              <div key={hour}>{String(hour).padStart(2, '0')}:00</div>
+            ))}
           </div>
+
+          {days.map(({ day, blocks }) => (
+            <div key={formatDate(day)} className="border-r border-[#e5e7eb] last:border-r-0">
+              <DayHeading day={day} today={isSameDay(day, new Date())} onOpen={() => setDetails({ day })} />
+              <div className="relative overflow-hidden">
+                {HOURS.map(hour => (
+                  <div
+                    key={hour}
+                    className="h-[60px] border-b border-[#e5e7eb] hover:bg-[#111]/5 cursor-pointer transition-colors"
+                    onClick={() => handleSlotClick(day, hour)}
+                    onDragOver={handleDragOver}
+                    onDrop={e => handleDrop(e, day, hour)}
+                  />
+                ))}
+                {blocks.map(block => {
+                  const { event } = block;
+                  const member = members.find(m => m.id === event.memberId);
+                  if (!member) return null;
+                  return (
+                    <ScheduleBlock
+                      key={event.id + ':' + block.start}
+                      block={block}
+                      member={member}
+                      firstMinute={START_MINUTE}
+                      canEdit={event.memberId === currentMember?.id}
+                      resizing={!!resizing}
+                      onOpen={() => handleEventClick(event, day)}
+                      onDragStart={e => handleDragStart(e, event.id)}
+                      onResize={startY => setResizing({ eventId: event.id, startY, originalEnd: event.end })}
+                      onContext={e => {
+                        e.preventDefault();
+                        setContextMenu({ x: e.clientX, y: e.clientY, eventId: event.id });
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </div>
 
         {contextMenu && (
           <div
             className="fixed z-[100] bg-white border border-[#111] shadow-[4px_4px_0px_0px_rgba(17,17,17,1)] py-1 w-32"
-            style={{ top: contextMenu.y, left: contextMenu.x }}
+            onMouseDown={e => e.stopPropagation()}
+            style={{ top: Math.min(contextMenu.y, window.innerHeight - 56), left: Math.min(contextMenu.x, window.innerWidth - 136) }}
           >
             <button
-              className="w-full text-left px-4 py-2 text-sm text-[#ff4d94] hover:bg-[#fcfbf9] font-medium"
+              className="w-full text-left px-3 py-2 text-sm text-[#ff4d94] hover:bg-[#fcfbf9] font-medium"
               onClick={() => handleDeleteFromContext(contextMenu.eventId)}
             >
-              Delete Block
+              Delete full shift
             </button>
           </div>
         )}
       </div>
+
+      {details && detailDay && (
+        <ScheduleDetails
+          day={details.day}
+          events={detailDay.visible}
+          blocks={detailDay.blocks}
+          members={members}
+          currentId={currentMember?.id}
+          bookingId={details.bookingId}
+          onClose={() => setDetails(null)}
+          onShift={event => { setDetails(null); handleEventClick(event, details.day); }}
+        />
+      )}
 
       {/* Availability modal */}
       <AnimatePresence>
@@ -689,6 +597,11 @@ export default function Overview() {
               <h2 className="font-serif text-2xl text-[#111] mb-6">
                 {modalState.readOnly ? 'View Availability' : modalState.eventId ? 'Edit Availability' : 'Add Availability'}
               </h2>
+              {modalState.eventId && events.some(e => e.type === 'booking' &&
+                e.memberId === modalState.memberId && e.date === formatDate(modalState.date) &&
+                e.start < modalState.end && e.end > modalState.start) && (
+                <p className="mb-4 text-sm text-neutral-600">These times cover the full shift, including reserved time.</p>
+              )}
               <form onSubmit={handleSaveEvent} className="space-y-4">
                 <div>
                   <label className="block text-sm font-medium text-[#111] mb-1">Member</label>

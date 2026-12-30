@@ -17,23 +17,27 @@ export const money = (cents: number) =>
 const metrics = {
   paid: {
     label: 'Paid bookings',
-    note: 'Fully paid bookings by payment date. Refunds are excluded.',
+    basis: 'By payment date',
+    note: 'Bookings paid in full, excluding refunds, disputes and cancellations.',
     value: (m: Row) => m.paid,
   },
   shoots: {
     label: 'Scheduled shoots',
-    note: 'Fully paid bookings by shoot date, even if paid in another month.',
+    basis: 'By shoot date',
+    note: 'Fully paid shoots by scheduled date, regardless of when the customer paid.',
     value: (m: Row) => m.shoots,
+  },
+  balance: {
+    label: 'Revenue',
+    basis: 'After refunds · USD',
+    note: 'Payments minus refunds, before fees and dispute adjustments. Refunds count in the original payment month.',
+    value: (m: Row) => m.captured - m.refunded,
   },
   full: {
     label: 'Full refunds',
-    note: 'Full refunds and reversals by original payment date.',
+    basis: 'By payment date',
+    note: 'Full refunds and reversals count in the month of the original payment.',
     value: (m: Row) => m.full,
-  },
-  balance: {
-    label: 'After refunds',
-    note: 'USD by payment date, before fees and dispute adjustments.',
-    value: (m: Row) => m.captured - m.refunded,
   },
 };
 export type Metric = keyof typeof metrics;
@@ -54,125 +58,176 @@ export default function Trends({
   const end = months[months.length - 1];
   const future = end.month > current;
   const active = metrics[metric];
-  const high = Math.max(1, ...months.map(active.value));
-  const format = (n: number) => (metric === 'balance' ? money(n) : String(n));
+  const values = months.map(active.value);
+  const high = Math.max(...values, 1);
+  // Four grid intervals with rounded labels, including for small refund counts.
+  const unit = 10 ** Math.max(0, Math.floor(Math.log10(high / 4)));
+  const increment = unit >= 10 ? unit / 2 : unit;
+  const step = Math.ceil(high / 4 / increment) * increment;
+  const format = (value: number) => (metric === 'balance' ? money(value) : value.toLocaleString('en-US'));
+  const compact = (value: number) =>
+    metric === 'balance' && value >= 100000 ? '$' + Number((value / 100000).toFixed(1)) + 'k' : format(value);
+  const points = values.map((value, i) => ({ x: i * 100 + 50, y: 100 - (100 * value) / (step * 4) }));
+  const keys: Metric[] = future ? ['shoots'] : (Object.keys(metrics) as Metric[]);
   return (
-    <section
-      aria-label="Monthly trends"
-      className="min-w-0 rounded-sm border border-[#dfdfd9] bg-white shadow-[2px_2px_0_#1111] @container"
-    >
-      {future ? (
-        <div className="bg-[#eff7f4] text-[#105947] px-5 py-4 border-b border-neutral-200">
-          <p className="text-xs font-medium">Scheduled shoots · {monthLabel(end.month)}</p>
-          <p className="mt-1.5 font-semibold tracking-tight text-3xl tabular-nums">{end.shoots}</p>
-        </div>
-      ) : (
-        <div
-          className="grid grid-cols-2 @[540px]:grid-cols-4 gap-px bg-neutral-200 border-b border-neutral-200"
-          role="group"
-          aria-label="Chart metric"
-        >
-          {(Object.keys(metrics) as Metric[]).map((key) => {
-            const item = metrics[key];
-            return (
-              <button
-                key={key}
-                aria-pressed={key === metric}
-                onClick={() => setMetric(key)}
-                className="bg-white px-3 @[640px]:px-5 py-4 text-left cursor-pointer hover:bg-neutral-50 aria-pressed:bg-[#eff7f4] aria-pressed:shadow-[inset_0_3px_0_#126653] aria-pressed:text-[#105947]"
-              >
-                <span className="block text-xs font-medium">{item.label}</span>
-                <span
-                  className={
-                    'block mt-1.5 font-semibold tracking-tight tabular-nums ' +
-                    (key === 'balance' && money(item.value(end)).length > 7
-                      ? 'text-lg @[640px]:text-2xl'
-                      : 'text-2xl @[640px]:text-3xl')
-                  }
-                >
-                  {key === 'balance' ? money(item.value(end)) : item.value(end)}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-      <figure className="p-4 @[540px]:p-5">
-        <figcaption aria-live="polite" className="text-xs leading-5 text-neutral-600">
-          {active.note}
-        </figcaption>
-        <div className="relative grid grid-cols-6 h-48 mt-2">
-          <div
-            aria-hidden
-            className="absolute inset-x-0 bottom-7 top-7 border-b border-neutral-300 flex flex-col justify-evenly pointer-events-none"
-          >
-            {[1, 2, 3].map((i) => (
-              <div key={i} className="border-t border-dashed border-neutral-200" />
-            ))}
-          </div>
-          {months.map((row) => {
-            const n = active.value(row);
-            const selected = row === end;
-            const open = row.month >= current;
-            const label = monthLabel(row.month);
-            const value = format(n);
-            return (
-              <button
-                key={row.month}
-                onClick={() => select(row.month)}
-                aria-label={label + ', ' + value + ' ' + active.label + (open ? ', so far' : '')}
-                aria-current={selected ? 'date' : undefined}
-                title={label + ' · ' + value + (open ? ' so far' : '')}
-                className="relative group flex flex-col justify-end items-center cursor-pointer hover:bg-[#166558]/5 focus-visible:outline-2 focus-visible:outline-[#166558]"
-              >
-                <span className="text-[11px] @[540px]:text-sm font-semibold tabular-nums mb-1">
-                  {metric === 'balance' && n >= 100000 ? (
-                    <>
-                      <span className="@[540px]:hidden">${+(n / 100000).toFixed(1)}k</span>
-                      <span className="hidden @[540px]:inline">{value}</span>
-                    </>
-                  ) : (
-                    value
-                  )}
-                </span>
-                <span
-                  aria-hidden
-                  className={
-                    'w-3/5 max-w-16 rounded-t-[3px] group-hover:bg-[#247966] ' +
-                    (selected ? 'bg-[#146653]' : 'bg-[#9cc9bc]')
-                  }
-                  style={{
-                    height: (n / high) * 70 + '%',
-                    backgroundImage: open
-                      ? 'repeating-linear-gradient(-45deg,transparent 0 4px,#fff4 4px 6px)'
-                      : undefined,
-                  }}
-                />
-                <span
-                  className={
-                    'text-xs h-7 pt-2 ' + (selected ? 'font-bold text-[#105947]' : 'text-neutral-600')
-                  }
-                >
-                  {label.slice(0, 3)}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-600">
-          <span>
-            {monthLabel(months[0].month)} – {monthLabel(end.month)}
-          </span>
-          {end.month >= current && (
-            <span className="flex items-center gap-1.5">
+    <section aria-label="Monthly trends" className="panel overflow-hidden">
+      <div
+        className={
+          future ? '' : 'grid grid-cols-2 @[660px]:grid-cols-4 gap-px bg-(--line) border-b border-(--line)'
+        }
+        role="group"
+        aria-label="Chart metric"
+      >
+        {keys.map((key) => {
+          const item = metrics[key];
+          const value = key === 'balance' ? money(item.value(end)) : item.value(end).toLocaleString('en-US');
+          const content = (
+            <>
+              <span className="block text-[13px] @[760px]:text-sm font-medium">{item.label}</span>
               <span
-                aria-hidden
-                className="size-3 rounded-xs bg-[repeating-linear-gradient(-45deg,#146653_0_2px,#b5d8ce_2px_4px)]"
-              />
-              {future ? 'Current and future months' : 'Month so far'}
+                className={
+                  'number block my-1 text-neutral-950 ' +
+                  (value.length > 8 ? 'text-[20px] @[880px]:text-[26px]' : '')
+                }
+              >
+                {value}
+              </span>
+              <span className="caption block text-xs @[660px]:text-[13px]">{item.basis}</span>
+            </>
+          );
+          return future ? (
+            <div key={key} className="px-5 pt-5">
+              {content}
+            </div>
+          ) : (
+            <button
+              key={key}
+              aria-pressed={metric === key}
+              onClick={() => setMetric(key)}
+              className="relative bg-white text-left px-3 py-4 @[440px]:px-5 @[760px]:px-6 hover:bg-neutral-50 aria-pressed:bg-(--accent-soft) aria-pressed:text-(--accent) aria-pressed:shadow-[inset_0_3px_var(--accent)]"
+            >
+              {content}
+            </button>
+          );
+        })}
+      </div>
+      <figure className="px-4 pt-4 pb-5 @sm:px-6">
+        <figcaption
+          aria-live="polite"
+          className="flex items-center flex-wrap gap-x-3 gap-y-1 justify-between"
+        >
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <h2>{future ? 'Six-month trend' : active.label}</h2>
+            <span className="caption">
+              {monthLabel(months[0].month)} – {monthLabel(end.month)}
+            </span>
+          </div>
+          {end.month >= current && (
+            <span className="flex items-center gap-2 caption">
+              <span aria-hidden className="w-5 border-t-2 border-dashed border-(--accent)" />
+              {future ? 'Current and future months' : 'Month to date'}
             </span>
           )}
+        </figcaption>
+        <div
+          className={
+            'relative h-32 @sm:h-36 mt-9 mb-10 ' + (metric === 'balance' ? '@[440px]:ml-14' : '@[440px]:ml-8')
+          }
+        >
+          {[0, 1, 2, 3, 4].map((i) => (
+            <div
+              aria-hidden
+              key={i}
+              className={'absolute w-full border-t border-(--line) ' + (i ? 'border-dashed' : '')}
+              style={{ bottom: i * 25 + '%' }}
+            >
+              <span className="hidden @[440px]:block absolute top-0 -translate-y-1/2 right-full pr-3 text-xs text-(--muted)">
+                {compact(i * step)}
+              </span>
+            </div>
+          ))}
+          <svg
+            aria-hidden
+            className="absolute inset-0 size-full text-(--accent)"
+            viewBox="0 0 600 100"
+            preserveAspectRatio="none"
+          >
+            <defs>
+              <linearGradient id="trend-fill" x1="0" x2="0" y1="0" y2="1">
+                <stop offset="0%" stopColor="currentColor" stopOpacity=".16" />
+                <stop offset="100%" stopColor="currentColor" stopOpacity=".015" />
+              </linearGradient>
+            </defs>
+            <polygon
+              points={'50,100 ' + points.map((p) => p.x + ',' + p.y).join(' ') + ' 550,100'}
+              fill="url(#trend-fill)"
+            />
+            {points.slice(1).map((point, i) => (
+              <line
+                key={i}
+                x1={points[i].x}
+                x2={point.x}
+                y1={points[i].y}
+                y2={point.y}
+                vectorEffect="non-scaling-stroke"
+                stroke="currentColor"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeDasharray={months[i + 1].month >= current ? '5 6' : undefined}
+              />
+            ))}
+          </svg>
+          <div className="absolute inset-0 grid grid-cols-6">
+            {months.map((row, i) => {
+              const label = monthLabel(row.month);
+              const value = format(values[i]);
+              const selected = row === end;
+              const status =
+                row.month === current ? ', month to date' : row.month > current ? ', upcoming' : '';
+              return (
+                <button
+                  key={row.month}
+                  onClick={() => select(row.month)}
+                  disabled={row.month < '2000-01'}
+                  aria-label={label + ', ' + value + ' ' + active.label + status}
+                  aria-current={selected ? 'date' : undefined}
+                  title={'View ' + label + ' · ' + value + status}
+                  className="relative group rounded-md hover:bg-blue-500/5"
+                >
+                  <span
+                    className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2"
+                    style={{ top: points[i].y + '%' }}
+                  >
+                    <span
+                      className={
+                        'block size-2.5 rounded-full border-2 border-(--accent) group-hover:scale-125 ' +
+                        (selected ? 'bg-(--accent) ring-4 ring-blue-100' : 'bg-white')
+                      }
+                    />
+                    <span
+                      className={
+                        'absolute bottom-full mb-1 left-1/2 -translate-x-1/2 bg-white/95 px-0.5 rounded text-[11px] @[440px]:text-[13px] font-semibold ' +
+                        (selected ? 'text-(--accent)' : '')
+                      }
+                    >
+                      <span className="@[660px]:hidden">{compact(values[i])}</span>
+                      <span className="hidden @[660px]:inline">{value}</span>
+                    </span>
+                  </span>
+                  <span
+                    className={
+                      'absolute top-full mt-3 inset-x-0 text-xs @sm:text-[13px] group-hover:underline underline-offset-4 ' +
+                      (selected ? 'font-semibold text-(--accent)' : 'text-(--muted)')
+                    }
+                  >
+                    {label.slice(0, 3)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
+        <p className="caption">{active.note}</p>
       </figure>
     </section>
   );

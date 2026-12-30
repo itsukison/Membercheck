@@ -7,12 +7,18 @@ import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/AuthContext';
 import { supabase } from '@/lib/supabase';
-import { Users, TrendingUp, CreditCard, CheckCircle, Activity, ChevronDown, ChevronUp } from 'lucide-react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 
 function formatDate(dateStr: string): string {
-  const d = new Date(dateStr);
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) +
-    ', ' + d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
+  return new Date(dateStr).toLocaleString('en-US', {
+    timeZone: 'Asia/Tokyo',
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
 }
 
 function timeAgo(dateStr: string): string {
@@ -48,13 +54,6 @@ type EventRow = {
   created_at: string;
 };
 
-type FunnelMetric = {
-  label: string;
-  count: number | null;
-  icon: React.ElementType;
-  description: string;
-};
-
 const STEP_LABELS: Record<number, string> = {
   0: 'Sign-in',
   1: 'Plan',
@@ -67,26 +66,32 @@ const STEP_LABELS: Record<number, string> = {
 };
 
 function getDropoffStage(user: UserRow): { label: string; color: string } {
-  if (user.paid_bookings > 0) return { label: 'Paid', color: 'bg-[#10b981]/10 text-[#10b981]' };
-  if (user.has_payment_attempt) return { label: 'Checkout started', color: 'bg-[#f59e0b]/10 text-[#f59e0b]' };
-  if (user.total_bookings > 0) return { label: 'Booking created', color: 'bg-[#3b82f6]/10 text-[#3b82f6]' };
+  if (user.paid_bookings > 0) return { label: 'Paid', color: 'bg-emerald-50 text-emerald-800' };
+  if (user.has_payment_attempt)
+    return { label: 'Checkout started', color: 'bg-(--accent-soft) text-(--accent)' };
+  if (user.total_bookings > 0)
+    return { label: 'Booking created', color: 'bg-(--accent-soft) text-(--accent)' };
   if (user.max_step_reached !== null) {
-    return { label: `Reached ${STEP_LABELS[user.max_step_reached] ?? `Step ${user.max_step_reached}`}`, color: 'bg-[#777]/10 text-[#777]' };
+    return {
+      label: `Reached ${STEP_LABELS[user.max_step_reached] ?? `Step ${user.max_step_reached}`}`,
+      color: 'bg-neutral-100 text-neutral-700',
+    };
   }
-  const returnedAfterSignup = new Date(user.last_seen_at).getTime() - new Date(user.signed_up_at).getTime() > 30000;
-  if (returnedAfterSignup) return { label: 'Signed up, returned', color: 'bg-[#777]/10 text-[#777]' };
-  return { label: 'Signed up only', color: 'bg-[#e8e6e1] text-[#777]' };
+  const returnedAfterSignup =
+    new Date(user.last_seen_at).getTime() - new Date(user.signed_up_at).getTime() > 30000;
+  if (returnedAfterSignup) return { label: 'Signed up, returned', color: 'bg-neutral-100 text-neutral-700' };
+  return { label: 'Signed up only', color: 'bg-neutral-100 text-neutral-700' };
 }
 
 function describeEvent(event: EventRow): string {
   if (event.event_type === 'booking_step_entered') {
     const step = event.properties.step as number;
     const name = STEP_LABELS[step] ?? `Step ${step}`;
-    return `Reached booking step: ${name}`;
+    return `Reached ${name}`;
   }
   if (event.event_type === 'payment_initiated') {
     const amount = event.properties.amount as number;
-    return `Initiated payment — $${amount}`;
+    return `Started payment of $${amount}`;
   }
   if (event.event_type === 'payment_cancelled') return 'Cancelled at Stripe checkout';
   if (event.event_type === 'payment_success') return 'Payment completed';
@@ -115,15 +120,20 @@ function Accounts({ ledger }: { ledger: Ledger | null | undefined }) {
   const [page, setPage] = useState(0);
   const [events, setEvents] = useState<EventRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(false);
   const [expandedUser, setExpandedUser] = useState<string | null>(null);
 
   useEffect(() => {
     (async () => {
       try {
         const [accounts, eventsRes] = await Promise.all([
-          allRows<UserRow>((a,b) => supabase.rpc('get_analytics_users')
-            .order('signed_up_at', { ascending: false }).order('user_id').range(a,b)),
+          allRows<UserRow>((a, b) =>
+            supabase
+              .rpc('get_analytics_users')
+              .order('signed_up_at', { ascending: false })
+              .order('user_id')
+              .range(a, b),
+          ),
           supabase.rpc('get_recent_events', { p_limit: 30 }),
         ]);
 
@@ -131,8 +141,8 @@ function Accounts({ ledger }: { ledger: Ledger | null | undefined }) {
 
         setUsers(accounts);
         setEvents((eventsRes.data as EventRow[]) ?? []);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to load analytics');
+      } catch {
+        setError(true);
       } finally {
         setLoading(false);
       }
@@ -142,8 +152,7 @@ function Accounts({ ledger }: { ledger: Ledger | null | undefined }) {
   const totalSignups = users.length;
   const returnedUsers = users.filter(
     (u) =>
-      new Date(u.last_seen_at).getTime() - new Date(u.signed_up_at).getTime() > 30000 ||
-      u.total_bookings > 0
+      new Date(u.last_seen_at).getTime() - new Date(u.signed_up_at).getTime() > 30000 || u.total_bookings > 0,
   ).length;
   const startedBooking = users.filter((u) => u.total_bookings > 0).length;
   const reachedPayment = users.filter((u) => u.has_payment_attempt).length;
@@ -151,154 +160,156 @@ function Accounts({ ledger }: { ledger: Ledger | null | undefined }) {
   for (const payment of Object.values(ledger?.payments ?? {})) {
     if (payment.outcome === 'paid') verified.set(payment.customer, 1 + (verified.get(payment.customer) ?? 0));
   }
-  const completedPayment = ledger ? users.filter(u => verified.has(u.user_id)).length : null;
+  const completedPayment = ledger ? users.filter((u) => verified.has(u.user_id)).length : null;
 
-  const funnelMetrics: FunnelMetric[] = [
-    { label: 'Signups', count: totalSignups, icon: Users, description: 'Accounts created' },
-    { label: 'Active again', count: returnedUsers, icon: TrendingUp, description: 'Returned after 30s or booked' },
-    { label: 'Reached checkout', count: reachedPayment, icon: CreditCard, description: 'Started a Stripe payment' },
-    { label: 'Paying customers', count: completedPayment, icon: CheckCircle, description: 'At least one fully paid booking' },
+  const metrics = [
+    { label: 'Signups', count: totalSignups, description: 'All customer accounts' },
+    { label: 'Active after signup', count: returnedUsers, description: 'Active after 30s or booked' },
+    { label: 'Created a booking', count: startedBooking, description: 'Includes unpaid bookings' },
+    { label: 'Started checkout', count: reachedPayment, description: 'Tried to pay with Stripe' },
+    { label: 'Paying customers', count: completedPayment, description: 'At least one fully paid booking' },
   ];
+  const pageSize = 10;
+  const pages = Math.ceil(totalSignups / pageSize);
 
-  if (loading) {
+  if (loading)
     return (
-      <div className="flex items-center justify-center h-64">
-        <p className="text-[#777] font-medium text-sm">Loading analytics…</p>
-      </div>
+      <p role="status" className="panel p-5 caption">
+        Loading customer activity…
+      </p>
     );
-  }
-
-  if (error) {
+  if (error)
     return (
-      <div className="border border-[#ff4d94] bg-[#ff4d94]/5 rounded-sm p-4">
-        <p className="text-sm text-[#ff4d94] font-medium">{error}</p>
-      </div>
+      <p role="alert" className="notice">
+        Couldn’t load customer activity. Refresh to try again.
+      </p>
     );
-  }
-
   return (
-    <div className="space-y-8 max-w-6xl">
-      <p className="text-sm text-neutral-600">These totals include all months. Percentages show the share of all accounts.</p>
-      {/* Funnel Cards */}
-      <div className="grid grid-cols-1 min-[440px]:grid-cols-2 xl:grid-cols-4 gap-4">
-        {funnelMetrics.map((metric, i) => {
-          const Icon = metric.icon;
-          const pct = totalSignups > 0 ? Math.round(((metric.count ?? 0) / totalSignups) * 100) : 0;
-          return (
-            <div key={metric.label} className="bg-white border border-[#e8e6e1] rounded-sm p-5 shadow-[4px_4px_0px_0px_rgba(17,17,17,1)]">
-              <div className="flex items-start justify-between mb-3">
-                <Icon size={16} strokeWidth={1.5} className="text-[#777] mt-0.5" />
-                {i > 0 && metric.count !== null && (
-                  <span className="text-xs font-medium text-[#777]">{pct}%</span>
+    <>
+      <section className="panel overflow-hidden">
+        <div className="panel-heading">
+          <h2>Customer accounts</h2>
+          <span className="caption">Percentages are out of all signups.</span>
+        </div>
+        <dl className="grid @[840px]:grid-cols-5 gap-px bg-(--line)">
+          {metrics.map(({ label, count, description }, i) => (
+            <div
+              key={label}
+              className="bg-white grid grid-cols-[1fr_auto] items-center px-4 py-3 @[840px]:block @[840px]:py-5"
+            >
+              <dt className="font-medium text-[13px]">{label}</dt>
+              <dd className="row-span-2 flex gap-2 items-baseline @[840px]:my-1">
+                <span className="text-xl font-semibold tracking-tight @[840px]:text-2xl">
+                  {count?.toLocaleString('en-US') ?? '—'}
+                </span>
+                {i > 0 && count !== null && totalSignups > 0 && (
+                  <span className="caption">{Math.round((100 * count) / totalSignups)}%</span>
                 )}
-              </div>
-              <p className="text-3xl font-bold text-[#111] tabular-nums">{metric.count ?? '—'}</p>
-              <p className="text-xs font-semibold text-[#111] mt-1">{metric.label}</p>
-              <p className="text-xs text-[#777] mt-0.5">{metric.description}</p>
+              </dd>
+              <dd className="caption text-xs">{description}</dd>
             </div>
-          );
-        })}
-      </div>
-
-      {/* Booking Started card (not in the 4-up grid) */}
-      <div className="bg-white border border-[#e8e6e1] rounded-sm p-5 shadow-[4px_4px_0px_0px_rgba(17,17,17,1)] flex flex-wrap items-center gap-6">
-        <div>
-          <p className="text-xs text-[#777] uppercase tracking-widest font-medium">Accounts that created a booking</p>
-          <p className="text-2xl font-bold text-[#111] tabular-nums mt-1">
-            {startedBooking} / {totalSignups}
-          </p>
-          <p className="text-xs text-[#777] mt-0.5">Includes unpaid bookings</p>
+          ))}
+        </dl>
+      </section>
+      <section className="panel overflow-hidden">
+        <div className="panel-heading">
+          <h2>Customer activity</h2>
+          <span className="caption">Select a customer for details.</span>
         </div>
-        <div className="flex-1 bg-[#e8e6e1] rounded-full h-2 max-w-xs">
-          <div
-            className="bg-[#111] h-2 rounded-full transition-all"
-            style={{ width: totalSignups > 0 ? `${(startedBooking / totalSignups) * 100}%` : '0%' }}
-          />
-        </div>
-        <span className="text-lg font-bold text-[#111] tabular-nums">
-          {totalSignups > 0 ? Math.round((startedBooking / totalSignups) * 100) : 0}%
-        </span>
-      </div>
-
-      {/* User Journey Table */}
-      <div className="bg-white border border-[#e8e6e1] rounded-sm shadow-[4px_4px_0px_0px_rgba(17,17,17,1)]">
-        <div className="px-6 py-5 border-b border-[#e8e6e1]">
-          <h2 className="font-semibold text-sm text-[#111]">Customer activity</h2>
-          <p className="text-xs text-[#777] mt-0.5">{users.length} accounts · click a row to expand</p>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
+        {users.length === 0 ? (
+          <p className="p-5 caption">No signups yet.</p>
+        ) : (
+          <table className="customers table-fixed">
             <thead>
-              <tr className="border-b border-[#e8e6e1] bg-[#fcfbf9]">
-                <th className="px-6 py-3 text-left text-xs font-medium text-[#777] uppercase tracking-widest whitespace-nowrap">Name</th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-[#777] uppercase tracking-widest whitespace-nowrap">Email</th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-[#777] uppercase tracking-widest whitespace-nowrap">Signed Up</th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-[#777] uppercase tracking-widest whitespace-nowrap">Bookings</th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-[#777] uppercase tracking-widest whitespace-nowrap">Stage</th>
-                <th className="px-2 py-3"></th>
+              <tr className="text-left">
+                <th>Customer</th>
+                <th className="hidden @[760px]:table-cell w-48">Signed up</th>
+                <th className="hidden @[600px]:table-cell w-48">Bookings</th>
+                <th className="w-32 @sm:w-48">Stage</th>
+                <th className="w-8 @sm:w-12" aria-label="Details" />
               </tr>
             </thead>
             <tbody>
-              {users.slice(page * 50, page * 50 + 50).map((account) => {
+              {users.slice(page * pageSize, (page + 1) * pageSize).map((account) => {
                 const user = { ...account, paid_bookings: verified.get(account.user_id) ?? 0 };
-                const stage = getDropoffStage(user);
-                const isExpanded = expandedUser === user.user_id;
+                const stage =
+                  !ledger && user.total_bookings > 0
+                    ? { label: 'Payment unverified', color: 'bg-neutral-100 text-neutral-700' }
+                    : getDropoffStage(user);
+                const expanded = expandedUser === user.user_id;
+                const toggle = () => setExpandedUser(expanded ? null : user.user_id);
+                const bookingCount =
+                  Number(user.total_bookings) +
+                  ' total · ' +
+                  (ledger ? user.paid_bookings : '—') +
+                  ' fully paid';
                 return (
                   <React.Fragment key={user.user_id}>
-                    <tr
-                      onClick={() => setExpandedUser(isExpanded ? null : user.user_id)}
-                      className="border-b border-[#e8e6e1] hover:bg-[#fcfbf9] cursor-pointer transition-colors"
-                    >
-                      <td className="px-6 py-4 font-medium text-[#111] whitespace-nowrap">
-                        {user.name || '—'}
+                    <tr className="cursor-pointer" onClick={toggle}>
+                      <td>
+                        <button className="w-full text-left" aria-expanded={expanded}>
+                          <span className="block truncate font-medium">
+                            {user.name || 'Unnamed customer'}
+                          </span>
+                          <span className="block truncate text-(--muted)">{user.email}</span>
+                        </button>
                       </td>
-                      <td className="px-6 py-4 text-[#777] whitespace-nowrap text-xs">{user.email}</td>
-                      <td className="px-6 py-4 text-[#777] whitespace-nowrap text-xs">
-                        {formatDate(user.signed_up_at)}
-                      </td>
-                      <td className="px-6 py-4 text-[#111] tabular-nums whitespace-nowrap text-xs">
-                        {Number(user.total_bookings)} total · {ledger ? user.paid_bookings : '—'} fully paid
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <span className={`px-2 py-1 rounded-full text-xs font-medium ${stage.color}`}>
+                      <td className="hidden @[760px]:table-cell">{formatDate(user.signed_up_at)}</td>
+                      <td className="hidden @[600px]:table-cell">{bookingCount}</td>
+                      <td>
+                        <span
+                          className={'inline-block rounded-md px-2 py-1 font-medium text-xs ' + stage.color}
+                        >
                           {stage.label}
                         </span>
                       </td>
-                      <td className="px-2 py-4 text-[#777]">
-                        {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                      <td className="px-1">
+                        {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
                       </td>
                     </tr>
-                    {isExpanded && (
-                      <tr className="border-b border-[#e8e6e1] bg-[#fcfbf9]">
-                        <td colSpan={6} className="px-6 py-4">
-                          <div className="grid grid-cols-1 min-[440px]:grid-cols-2 xl:grid-cols-4 gap-4 text-xs">
-                            <div>
-                              <p className="text-[#777] uppercase tracking-widest font-medium mb-1">Last active</p>
-                              <p className="text-[#111] font-medium">
-                                {timeAgo(user.last_seen_at)}
-                              </p>
+                    {expanded && (
+                      <tr className="bg-neutral-50">
+                        <td colSpan={5}>
+                          <dl className="grid grid-cols-2 gap-4 @[760px]:grid-cols-4">
+                            <div className="col-span-2 break-all">
+                              <dt className="caption">Customer</dt>
+                              <dd>
+                                {user.name} · {user.email}
+                              </dd>
+                            </div>
+                            <div className="@[760px]:hidden">
+                              <dt className="caption">Signed up</dt>
+                              <dd>{formatDate(user.signed_up_at)}</dd>
+                            </div>
+                            <div className="@[600px]:hidden">
+                              <dt className="caption">Bookings</dt>
+                              <dd>{bookingCount}</dd>
                             </div>
                             <div>
-                              <p className="text-[#777] uppercase tracking-widest font-medium mb-1">Furthest step</p>
-                              <p className="text-[#111] font-medium">
-                                {user.max_step_reached !== null
-                                  ? `${STEP_LABELS[user.max_step_reached] ?? `Step ${user.max_step_reached}`}`
-                                  : 'No step data yet'}
-                              </p>
+                              <dt className="caption">Last active</dt>
+                              <dd>{timeAgo(user.last_seen_at)}</dd>
                             </div>
                             <div>
-                              <p className="text-[#777] uppercase tracking-widest font-medium mb-1">Other records</p>
-                              <p className="text-[#111] font-medium">
-                                {Number(user.total_bookings) - user.paid_bookings} {ledger ? 'other booking records' : 'unverified records'}
-                              </p>
+                              <dt className="caption">Furthest step</dt>
+                              <dd>
+                                {user.max_step_reached === null
+                                  ? 'No steps recorded'
+                                  : (STEP_LABELS[user.max_step_reached] ?? 'Step ' + user.max_step_reached)}
+                              </dd>
                             </div>
                             <div>
-                              <p className="text-[#777] uppercase tracking-widest font-medium mb-1">Checkout created</p>
-                              <p className="text-[#111] font-medium">
-                                {user.has_payment_attempt ? 'Yes' : 'No'}
-                              </p>
+                              <dt className="caption">{ledger ? 'Other bookings' : 'Unverified bookings'}</dt>
+                              <dd>
+                                {user.paid_bookings <= user.total_bookings
+                                  ? Number(user.total_bookings) - user.paid_bookings
+                                  : '—'}
+                              </dd>
                             </div>
-                          </div>
+                            <div>
+                              <dt className="caption">Started checkout</dt>
+                              <dd>{user.has_payment_attempt ? 'Yes' : 'No'}</dd>
+                            </div>
+                          </dl>
                         </td>
                       </tr>
                     )}
@@ -307,41 +318,44 @@ function Accounts({ ledger }: { ledger: Ledger | null | undefined }) {
               })}
             </tbody>
           </table>
-        </div>
-        {users.length > 50 && <div className="flex items-center justify-end gap-4 p-4 text-sm">
-          <button className="underline disabled:opacity-30" disabled={!page} onClick={()=>setPage(page-1)}>Previous</button>
-          <span>{page+1} / {Math.ceil(users.length/50)}</span>
-          <button className="underline disabled:opacity-30" disabled={(page+1)*50>=users.length} onClick={()=>setPage(page+1)}>Next</button>
-        </div>}
-      </div>
-
-      {/* Recent Events Feed */}
-      <div className="bg-white border border-[#e8e6e1] rounded-sm shadow-[4px_4px_0px_0px_rgba(17,17,17,1)]">
-        <div className="px-6 py-5 border-b border-[#e8e6e1] flex items-center gap-2">
-          <Activity size={16} strokeWidth={1.5} className="text-[#777]" />
-          <h2 className="font-semibold text-sm text-[#111]">Recent activity</h2>
-          <span className="ml-auto text-xs text-[#777]">Latest 30 events</span>
-        </div>
-        {events.length === 0 ? (
-          <div className="px-6 py-8 text-center text-[#777] text-sm">
-            No events tracked yet. Events will appear here as users move through the booking flow.
-          </div>
-        ) : (
-          <div className="divide-y divide-[#e8e6e1]">
-            {events.map((event) => (
-              <div key={event.id} className="px-6 py-3 flex items-center gap-4 hover:bg-[#fcfbf9] transition-colors">
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm text-[#111] font-medium truncate">{event.name || event.email}</p>
-                  <p className="text-xs text-[#777] mt-0.5">{describeEvent(event)}</p>
-                </div>
-                <p className="text-xs text-[#777] flex-shrink-0 whitespace-nowrap">
-                  {timeAgo(event.created_at)}
-                </p>
-              </div>
-            ))}
+        )}
+        {pages > 1 && (
+          <div className="flex items-center justify-end gap-3 border-t border-(--line) p-3">
+            <button className="control" disabled={!page} onClick={() => setPage(page - 1)}>
+              Previous
+            </button>
+            <span className="caption">
+              {page + 1} / {pages}
+            </span>
+            <button className="control" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>
+              Next
+            </button>
           </div>
         )}
-      </div>
-    </div>
+      </section>
+      <section className="panel">
+        <div className="panel-heading">
+          <h2>Recent activity</h2>
+          <span className="caption">Latest 30 events</span>
+        </div>
+        {events.length === 0 ? (
+          <p className="p-5 caption">No events recorded yet.</p>
+        ) : (
+          <ul className="divide-y divide-(--line)">
+            {events.map((event) => (
+              <li key={event.id} className="flex items-center gap-4 px-5 py-3">
+                <div className="flex-1 min-w-0">
+                  <p className="font-medium truncate">{event.name || event.email}</p>
+                  <p className="caption">{describeEvent(event)}</p>
+                </div>
+                <time className="caption" dateTime={event.created_at}>
+                  {timeAgo(event.created_at)}
+                </time>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </>
   );
 }
