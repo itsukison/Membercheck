@@ -27,6 +27,7 @@ export async function fixture(db) {
     await db.exec(await migration(file+'.sql'));
   await website(db);
   await db.exec(await migration('20261230130000_airbnb_automation.sql'));
+  await db.exec(await migration('20261230131000_airbnb_worker_scope.sql'));
   const sql=async (text,args=[])=>(await db.query(text,args)).rows;
   const actor=id=>db.exec("reset role;set role authenticated;set test.actor='"+id+"'");
   const admin=()=>db.exec('reset role');

@@ -8,6 +8,10 @@ test('scheduled Membercheck sync through the route, PostgreSQL and an isolated c
   const db=new PGlite();
   t.after(()=>db.close());
   const {sql,actor,admin,day,date,events,calls,env,tick,control,blocked,rule}=await fixture(db);
+  const [{src}]=await sql("select prosrc as src from pg_proc where oid='public.airbnb_worker(uuid,text,jsonb)'::regprocedure");
+  const writes=src.match(/update airbnb_ops\.worker [^;]+;/gi);
+  assert.equal(writes.length,3);
+  for(const statement of writes) assert.match(statement,/\bwhere\b/i);
   const holds=()=>sql('select * from airbnb_ops.capacity where released_at is null');
   const feed=()=>sql('select * from airbnb_ops.inbox');
   const policy=env.AIRBNB_SHARED_POLICY;

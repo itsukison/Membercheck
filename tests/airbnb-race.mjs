@@ -26,6 +26,7 @@ try {
     await db.exec(await migration(migrationName));
   await website(db);
   await db.exec(await migration('20261230130000_airbnb_automation.sql'));
+  await db.exec(await migration('20261230131000_airbnb_worker_scope.sql'));
   await first.query(`set test.actor='${owner}';
     select import_airbnb_calendar(now(),'2099-01-01','2099-02-01','[]');
     select change_airbnb_rule('add','{"member":"${a}","location":"${place}","package":"Portrait","duration":60,"size":2,"buffer":15,"verified":true}');
