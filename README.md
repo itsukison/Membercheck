@@ -64,6 +64,10 @@ The booking schema is shared with the customer app. Apply the [booking permissio
 - **`locations`** — studio locations
 - **`plans`** — session plans/durations
 
+## Airbnb Services pilot
+
+See [integration design and staging checklist](docs/airbnb.md) for the assignment flow, permission changes, required migration and calendar setup. Airbnb syncs with a dedicated Google Calendar. The five-minute import worker uses Supabase Cron. Exports are disabled by default. Manual imports only preview availability.
+
 ## Member Colors
 
 Each member has a `color` field (hex value) used to distinguish them in the weekly overview calendar. The palette includes 5 colors: pink, blue, green, amber, violet. Members can change their own color via the **Team Members** page. Leaders can set the color when creating or editing any member.

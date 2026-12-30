@@ -1,14 +1,17 @@
 'use client';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
+import { isAirbnb, respond } from '@/lib/assignments';
 import { useLedger } from '@/hooks/useLedger';
 import Link from 'next/link';
 import { ArrowLeft, MessageCircle, MapPin, Clock, Calendar as CalIcon } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
+import { useAssignmentRefresh } from '@/hooks/useAssignmentRefresh';
 import { useAuth } from '@/lib/AuthContext';
 
 type BookingDetail = {
   id: string;
   reference: string;
+  version?: number;
   client_name: string;
   client_email: string;
   client_phone: string;
@@ -90,12 +93,15 @@ export default function BookingDetail({ params }: { params: Promise<{ id: string
   const [refundReason, setRefundReason] = useState('');
   const [refundCancelBooking, setRefundCancelBooking] = useState(true);
   const [revision, setRevision] = useState(0);
-  const ledger = useLedger(canViewFinances, revision);
+  const airbnb = isAirbnb(resolvedParams.id);
+  const ledger = useLedger(canViewFinances && !airbnb, revision);
   const [refundBusy, setRefundBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
-    const { data, error } = await supabase
+    const { data, error } = airbnb
+      ? await supabase.from('airbnb_assignments').select('*').eq('id', resolvedParams.id).maybeSingle()
+      : await supabase
       .from(canViewFinances ? 'bookings' : 'staff_bookings')
       .select(`
         id, reference, client_name, client_email, client_phone, client_country,
@@ -122,21 +128,22 @@ export default function BookingDetail({ params }: { params: Promise<{ id: string
       setError(null);
     }
     setLoading(false);
-  }, [resolvedParams.id, canViewFinances]);
+  }, [resolvedParams.id, canViewFinances, airbnb]);
 
-  useEffect(() => { load(); }, [load]);
+  useAssignmentRefresh(load);
 
-  const updateStatus = async (status: string) => {
+  const updateStatus = async (status: 'confirmed' | 'cancelled' | 'completed') => {
     if (!b) return;
     setSaving(true);
-    const { error } = await supabase.from('staff_bookings').update({ status }).eq('id', b.id);
+    const message = await respond(b, status);
     setSaving(false);
-    if (error) { setError(error.message); return; }
+    if (message) { setError(message); return; }
+    if (airbnb && status === 'cancelled') { window.location.replace('/dashboard'); return; }
     await load();
   };
 
   const submitRefund = async () => {
-    if (!b || !canViewFinances) return;
+    if (!b || airbnb || !canViewFinances) return;
     const amountCents = refundAmount ? Math.round(parseFloat(refundAmount) * 100) : undefined;
     if (refundAmount && (!amountCents || amountCents <= 0)) {
       setError('Refund amount must be a positive number.');
@@ -179,7 +186,7 @@ export default function BookingDetail({ params }: { params: Promise<{ id: string
     );
   }
 
-  const canEdit = member?.role === 'Leader' || member?.id === b.assigned_member?.id;
+  const canEdit = (!airbnb && member?.role === 'Leader') || member?.id === b.assigned_member?.id;
   const payment = ledger?.payments[b.id];
   const verified = !!payment?.day;
   const paymentState = payment?.outcome ?? b.payment_status;
@@ -264,10 +271,10 @@ export default function BookingDetail({ params }: { params: Promise<{ id: string
 
           {(b.special_requests || b.retouch_notes) && (
             <section className="bg-white border border-[#111] p-5 sm:p-6 md:p-8 shadow-[4px_4px_0px_0px_rgba(17,17,17,1)]">
-              <h2 className="font-serif text-xl md:text-2xl text-[#111] mb-6 border-b border-[#e8e6e1] pb-2">Client Notes</h2>
+              <h2 className="font-serif text-xl md:text-2xl text-[#111] mb-6 border-b border-[#e8e6e1] pb-2">{airbnb ? 'Meeting point' : 'Client Notes'}</h2>
               {b.special_requests && (
                 <div className="mb-4">
-                  <span className="block text-xs text-[#777] uppercase tracking-wider mb-1">Special Requests</span>
+                  {!airbnb && <span className="block text-xs text-[#777] uppercase tracking-wider mb-1">Special Requests</span>}
                   <p className="text-[#444] leading-relaxed">{b.special_requests}</p>
                 </div>
               )}
@@ -289,6 +296,7 @@ export default function BookingDetail({ params }: { params: Promise<{ id: string
                 <span className="block text-xs text-[#777] uppercase tracking-wider">Name</span>
                 <span className="text-[#111] font-medium">{b.client_name}</span>
               </div>
+              {airbnb ? <p className="text-sm text-[#555]">The studio handles guest messages and reservation changes on Airbnb. Your response only updates your assignment.</p> : <>
               <div>
                 <span className="block text-xs text-[#777] uppercase tracking-wider">Email</span>
                 <span className="text-[#111] font-medium">{b.client_email}</span>
@@ -301,6 +309,7 @@ export default function BookingDetail({ params }: { params: Promise<{ id: string
                 <span className="block text-xs text-[#777] uppercase tracking-wider">Country</span>
                 <span className="text-[#111] font-medium">{b.client_country}</span>
               </div>
+              </>}
               <div>
                 <span className="block text-xs text-[#777] uppercase tracking-wider">Group Size</span>
                 <span className="text-[#111] font-medium">{b.group_size} {b.group_size > 1 ? 'People' : 'Person'}</span>
@@ -308,7 +317,7 @@ export default function BookingDetail({ params }: { params: Promise<{ id: string
             </div>
           </section>
 
-          {canViewFinances && b.total_price !== undefined && (
+          {!airbnb && canViewFinances && b.total_price !== undefined && (
             <section className="bg-[#fcfbf9] border border-[#111] p-6">
               <div className="flex items-center justify-between mb-4">
                 <h3 className="font-serif text-xl text-[#111]">Payment</h3>
@@ -361,7 +370,7 @@ export default function BookingDetail({ params }: { params: Promise<{ id: string
             </section>
           )}
 
-          {canViewFinances && canRefund && (
+          {!airbnb && canViewFinances && canRefund && (
             <section>
               {!refundOpen ? (
                 <button
@@ -438,7 +447,7 @@ export default function BookingDetail({ params }: { params: Promise<{ id: string
                   {b.status === 'pending_reschedule_confirmation' ? 'Confirm Reschedule' : 'Confirm Booking'}
                 </button>
               )}
-              {b.status === 'confirmed' && (
+              {b.status === 'confirmed' && (!airbnb || Date.parse(b.date + 'T00:00:00+09:00') + b.end_minutes * 60000 <= Date.now()) && (
                 <button
                   onClick={() => updateStatus('completed')}
                   disabled={saving}
@@ -447,7 +456,11 @@ export default function BookingDetail({ params }: { params: Promise<{ id: string
                   Mark as Completed
                 </button>
               )}
-              {b.status !== 'cancelled' && b.status !== 'completed' && !b.payment_confirmed && !verified && b.payment_status !== 'paid' && (
+              {airbnb && b.status === 'pending_confirmation' && (
+                <button disabled={saving} onClick={() => updateStatus('cancelled')}
+                  className="w-full border border-[#111] bg-white py-3 hover:bg-[#fcfbf9]">Decline assignment</button>
+              )}
+              {!airbnb && b.status !== 'cancelled' && b.status !== 'completed' && !b.payment_confirmed && !verified && b.payment_status !== 'paid' && (
                 <button
                   onClick={() => updateStatus('cancelled')}
                   disabled={saving}

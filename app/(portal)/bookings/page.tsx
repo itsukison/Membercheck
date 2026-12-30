@@ -1,9 +1,11 @@
 'use client';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { chronological, isAirbnb } from '@/lib/assignments';
 import { useLedger } from '@/hooks/useLedger';
 import { allRows, tokyoDay } from '@/lib/reporting';
 import Link from 'next/link';
 import { Search, CalendarDays } from 'lucide-react';
+import { useAssignmentRefresh } from '@/hooks/useAssignmentRefresh';
 import { useAuth } from '@/lib/AuthContext';
 import { supabase } from '@/lib/supabase';
 
@@ -50,6 +52,7 @@ function statusClass(s: string) {
 
 function paymentLabel(p: string | null) {
   switch (p) {
+    case 'airbnb': return 'Airbnb';
     case 'unverified': return 'Unverified';
     case 'cancelled': return 'Paid · cancelled';
     case 'paid': return 'Paid';
@@ -75,6 +78,7 @@ export default function Bookings() {
   const { member } = useAuth();
   const canViewFinances = member?.canViewFinances === true;
   const ledger = useLedger(canViewFinances);
+  const [reviewCount,setReviewCount] = useState<number | null>(null);
   const [rows, setRows] = useState<BookingRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -84,31 +88,39 @@ export default function Bookings() {
 
   const todayIso = tokyoDay();
 
-  useEffect(() => {
-    (async () => {
-      hasAutoScrolled.current = false;
-      setLoading(true);
-      // Hide abandoned payment attempts: they're noise and get cleaned up by sweep_expired_pending_bookings.
-      try {
-        const data = await allRows<BookingRow>((a, b) => supabase
+  const load = useCallback(async () => {
+    setLoading(true);
+    // Hide abandoned payment attempts: they're noise and get cleaned up by sweep_expired_pending_bookings.
+    try {
+      const [direct, airbnb, review] = await Promise.all([
+        allRows<BookingRow>((a, b) => supabase
           .from(canViewFinances ? 'bookings' : 'staff_bookings')
           .select(`id, reference, client_name, date, start_minutes, end_minutes, status, payment_status,
             location:locations(name), assigned_member:members!bookings_assigned_member_id_fkey(name)
             ${canViewFinances ? ', refund_amount_cents' : ''}`)
           .neq('status', 'pending_payment')
           .order('date', { ascending: true })
-          .order('start_minutes').order('id').range(a, b).returns<BookingRow[]>());
-        setRows(data);
-        setError(null);
-      } catch {
-        setError('Could not load all bookings.');
-      }
-      setLoading(false);
-    })();
+          .order('start_minutes').order('id').range(a, b).returns<BookingRow[]>()),
+        allRows<BookingRow>((a, b) => supabase.from('airbnb_assignments')
+          .select('id,reference,client_name,date,start_minutes,end_minutes,status,payment_status,location,assigned_member')
+          .order('date').order('start_minutes').order('id').range(a, b).returns<BookingRow[]>()),
+        canViewFinances ? supabase.from('airbnb_review').select('id',{count:'exact',head:true})
+          .in('status',['review','declined']) : null,
+      ]);
+      setReviewCount(review?.count ?? null);
+      setRows([...direct, ...airbnb].sort(chronological));
+      setError(null);
+    } catch {
+      setRows([]);
+      setError('Could not load all bookings.');
+    }
+    setLoading(false);
   }, [canViewFinances]);
+  useAssignmentRefresh(load);
 
   const filtered = useMemo(() => {
     const reconciled = rows.map((row) => {
+      if (isAirbnb(row.id)) return row;
       const payment = ledger?.payments[row.id];
       if (!payment) return row;
       return { ...row, payment_status: payment.outcome, refund_amount_cents: payment.day ? payment.refunded : null };
@@ -151,9 +163,10 @@ export default function Bookings() {
       <header className="flex flex-col md:flex-row md:justify-between md:items-end gap-4">
         <div>
           <h1 className="font-serif text-3xl md:text-4xl text-[#111] leading-tight">Bookings</h1>
-          <p className="text-[#777] mt-2">Manage and view all scheduled shoots.</p>
+          <p className="text-[#777] mt-2">View your scheduled shoots.</p>
         </div>
-        <div className="flex w-full md:w-auto space-x-4">
+        <div className="flex flex-wrap gap-3">
+          {canViewFinances && <Link href="/admin/airbnb" className="border border-[#111] px-4 py-2 hover:bg-[#111] hover:text-white">Review Airbnb{reviewCount ? ' (' + reviewCount + ')' : ''}</Link>}
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-[#777]" size={18} />
             <input

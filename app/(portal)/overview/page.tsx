@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { CustomSelect } from '@/components/ui/custom-select';
 import { CustomMultiSelect } from '@/components/ui/custom-multi-select';
 import { supabase } from '@/lib/supabase';
+import { useAssignmentRefresh } from '@/hooks/useAssignmentRefresh';
 import { useAuth } from '@/lib/AuthContext';
 import { layoutDay, type CalendarEvent as Event } from './calendar-layout';
 import { DayHeading, ScheduleBlock, ScheduleDetails } from './schedule';
@@ -145,7 +146,7 @@ export default function Overview() {
     const startDate = formatDate(week[0]);
     const endDate   = formatDate(week[6]);
 
-    const [availRes, bookRes] = await Promise.all([
+    const [availRes, bookRes, airbnbRes] = await Promise.all([
       supabase
         .from('availability_slots')
         .select('id, member_id, date, start_minutes, end_minutes, availability_slot_locations(location_id)')
@@ -157,9 +158,12 @@ export default function Overview() {
         .gte('date', startDate)
         .lte('date', endDate)
         .in('status', ['pending_confirmation', 'confirmed', 'pending_reschedule_confirmation']),
+      supabase.from('airbnb_assignments')
+        .select('id, reference, assigned_member_id, date, start_minutes, end_minutes, location_id, status')
+        .gte('date', startDate).lte('date', endDate).in('status', ['pending_confirmation', 'confirmed']),
     ]);
 
-    if (availRes.error || bookRes.error) {
+    if (availRes.error || bookRes.error || airbnbRes.error) {
       setEvents([]);
       setError(availRes.error?.message ?? bookRes.error?.message ?? 'Failed to load.');
       setLoading(false);
@@ -183,7 +187,7 @@ export default function Overview() {
       };
     });
 
-    const bookingEvents: Event[] = (bookRes.data ?? [])
+    const bookingEvents: Event[] = [...(bookRes.data ?? []), ...(airbnbRes.data ?? [])]
       .filter((b: { assigned_member_id: string | null }) => b.assigned_member_id !== null)
       .map((b: {
         id: string; reference: string; assigned_member_id: string; date: string;
@@ -206,7 +210,7 @@ export default function Overview() {
     setLoading(false);
   }, [currentDate]);
 
-  useEffect(() => { loadEventsForWeek(); }, [loadEventsForWeek]);
+  useAssignmentRefresh(loadEventsForWeek);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {

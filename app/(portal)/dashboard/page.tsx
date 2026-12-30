@@ -1,8 +1,11 @@
 'use client';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
+import { chronological, isAirbnb, respond } from '@/lib/assignments';
+import { tokyoDay } from '@/lib/reporting';
 import Link from 'next/link';
 import { Calendar as CalIcon, Clock, MapPin, Check, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
+import { useAssignmentRefresh } from '@/hooks/useAssignmentRefresh';
 import { useAuth } from '@/lib/AuthContext';
 
 type BookingRow = {
@@ -37,9 +40,8 @@ export default function Dashboard() {
 
   const load = useCallback(async () => {
     if (!member) return;
-    setLoading(true);
-    const today = new Date().toISOString().slice(0, 10);
-    const [pendingRes, todayRes] = await Promise.all([
+    const today = tokyoDay();
+    const [pendingRes, todayRes, airbnbRes] = await Promise.all([
       supabase
         .from('staff_bookings')
         .select('id, reference, client_name, date, start_minutes, end_minutes, status, location:locations(name), plan:plans(name)')
@@ -53,38 +55,35 @@ export default function Dashboard() {
         .eq('status', 'confirmed')
         .eq('date', today)
         .order('start_minutes', { ascending: true }),
+      supabase.from('airbnb_assignments')
+        .select('id,reference,client_name,date,start_minutes,end_minutes,status,version,location,plan')
+        .eq('assigned_member_id', member.id)
+        .or('status.eq.pending_confirmation,and(status.eq.confirmed,date.eq.' + today + ')')
+        .returns<BookingRow[]>(),
     ]);
 
-    if (pendingRes.error || todayRes.error) {
+    if (pendingRes.error || todayRes.error || airbnbRes.error) {
+      setPending([]);
+      setTodayBookings([]);
       setError(pendingRes.error?.message ?? todayRes.error?.message ?? 'Failed to load bookings.');
     } else {
-      setPending((pendingRes.data ?? []) as unknown as BookingRow[]);
-      setTodayBookings((todayRes.data ?? []) as unknown as BookingRow[]);
+      const extra = airbnbRes.data ?? [];
+      const pending = (pendingRes.data ?? []) as unknown as BookingRow[];
+      const confirmed = (todayRes.data ?? []) as unknown as BookingRow[];
+      setPending([...pending, ...extra.filter(b => b.status === 'pending_confirmation')].sort(chronological));
+      setTodayBookings([...confirmed, ...extra.filter(b => b.status === 'confirmed')].sort(chronological));
       setError(null);
     }
     setLoading(false);
   }, [member]);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  useAssignmentRefresh(load);
 
-  const handleConfirm = async (id: string) => {
-    const { error } = await supabase
-      .from('staff_bookings')
-      .update({ status: 'confirmed' })
-      .eq('id', id);
-    if (error) { setError(error.message); return; }
+  const handleResponse = async (booking: BookingRow, status: 'confirmed' | 'cancelled') => {
+    setLoading(true);
+    const message = await respond(booking, status);
     await load();
-  };
-
-  const handleReject = async (id: string) => {
-    const { error } = await supabase
-      .from('staff_bookings')
-      .update({ status: 'cancelled' })
-      .eq('id', id);
-    if (error) { setError(error.message); return; }
-    await load();
+    if (message) setError(message);
   };
 
   return (
@@ -106,9 +105,9 @@ export default function Dashboard() {
             <section className="space-y-4">
               <h2 className="font-serif text-xl md:text-2xl text-[#111] flex items-center space-x-2">
                 <span className="w-2 h-2 rounded-full bg-[#ff4d94]"></span>
-                <span>Pending Auto-Assignments</span>
+                <span>Pending Assignments</span>
               </h2>
-              <p className="text-sm text-[#777] mb-4">These bookings were automatically assigned to you based on your availability. Please confirm or reject them.</p>
+              <p className="text-sm text-[#777] mb-4">Review the details and confirm whether you can take each shoot.</p>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 {pending.map(b => (
                   <div key={b.id} className="bg-white border border-[#ff4d94] p-4 sm:p-6 shadow-[4px_4px_0px_0px_rgba(255,77,148,0.2)] flex flex-col justify-between">
@@ -131,12 +130,13 @@ export default function Dashboard() {
                         <div className="flex items-center space-x-3"><MapPin size={16} className="text-[#111]" /><span>{b.location?.name ?? '—'}</span></div>
                       </div>
                     </div>
+                    {isAirbnb(b.id) && <p className="mt-4 text-xs text-[#555]">Your response goes to the studio. The guest reservation stays on Airbnb.</p>}
                     <div className="flex flex-col sm:flex-row gap-3 mt-8">
-                      <button onClick={() => handleConfirm(b.id)} className="flex-1 flex items-center justify-center space-x-2 bg-[#111] text-white py-2.5 hover:bg-[#ff4d94] transition-colors font-medium">
+                      <button onClick={() => handleResponse(b, 'confirmed')} className="flex-1 flex items-center justify-center space-x-2 bg-[#111] text-white py-2.5 hover:bg-[#ff4d94] transition-colors font-medium">
                         <Check size={16} /><span>Confirm</span>
                       </button>
-                      <button onClick={() => handleReject(b.id)} className="flex-1 flex items-center justify-center space-x-2 border border-[#111] text-[#111] py-2.5 hover:bg-[#fcfbf9] transition-colors font-medium">
-                        <X size={16} /><span>Reject</span>
+                      <button onClick={() => handleResponse(b, 'cancelled')} className="flex-1 flex items-center justify-center space-x-2 border border-[#111] text-[#111] py-2.5 hover:bg-[#fcfbf9] transition-colors font-medium">
+                        <X size={16} /><span>{isAirbnb(b.id) ? 'Decline assignment' : 'Reject'}</span>
                       </button>
                     </div>
                   </div>
